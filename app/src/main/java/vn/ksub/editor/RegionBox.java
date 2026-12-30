@@ -1,6 +1,8 @@
 package vn.ksub.editor;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.RectF;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.view.MotionEvent;
@@ -14,14 +16,27 @@ final class RegionBox extends View {
     private final float density;
     private int handle;  // 1 góc trên trái, 2 góc dưới phải, 3 kéo cả khung
     private float lastX, lastY;
+    private Bitmap preview;
+    boolean handles = true;
+    Runnable changed;
+
+    void set(String saved) {
+        String[] parts = saved.trim().split(" ");
+        if (parts.length >= 4) for (int i = 0; i < 4; i++) r[i] = Float.parseFloat(parts[i]);
+        invalidate();
+    }
+
+    void preview(Bitmap image) {
+        preview = image;
+        invalidate();
+    }
 
     RegionBox(Context context, View video, String saved, int color) {
         super(context);
         this.video = video;
         density = context.getResources().getDisplayMetrics().density;
         paint.setColor(color);
-        String[] parts = saved.trim().split(" ");
-        if (parts.length == 4) for (int i = 0; i < 4; i++) r[i] = Float.parseFloat(parts[i]);
+        set(saved);
     }
 
     float[] region() {
@@ -34,6 +49,8 @@ final class RegionBox extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
+        if (preview != null) canvas.drawBitmap(preview, null, new RectF(x(r[0]), y(r[1]), x(r[2]), y(r[3])), paint);
+        if (!handles) return;
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(2 * density);
         canvas.drawRect(x(r[0]), y(r[1]), x(r[2]), y(r[3]), paint);
@@ -44,12 +61,13 @@ final class RegionBox extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        if (video.getWidth() == 0 || video.getHeight() == 0) return false;
+        if (!handles || video.getWidth() == 0 || video.getHeight() == 0) return false;
         float near = 32 * density;
         if (e.getAction() == MotionEvent.ACTION_DOWN) {
             if (Math.hypot(e.getX() - x(r[0]), e.getY() - y(r[1])) < near) handle = 1;
             else if (Math.hypot(e.getX() - x(r[2]), e.getY() - y(r[3])) < near) handle = 2;
-            else handle = 3;
+            else if (e.getX() > x(r[0]) && e.getX() < x(r[2]) && e.getY() > y(r[1]) && e.getY() < y(r[3])) handle = 3;
+            else return false;  // chạm ngoài khung thì để lớp dưới (chữ) nhận
         } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
             float dx = (e.getX() - lastX) / video.getWidth(), dy = (e.getY() - lastY) / video.getHeight();
             if (handle == 1) {
@@ -63,7 +81,10 @@ final class RegionBox extends View {
                 dy = clamp(dy, -r[1], 1 - r[3]);
                 r[0] += dx; r[2] += dx; r[1] += dy; r[3] += dy;
             }
+            preview = null;
             invalidate();
+        } else if (changed != null) {
+            changed.run();
         }
         lastX = e.getX();
         lastY = e.getY();

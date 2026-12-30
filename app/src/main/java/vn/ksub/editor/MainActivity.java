@@ -1,6 +1,8 @@
 package vn.ksub.editor;
 
 import android.app.Activity;
+import android.widget.SeekBar;
+import java.util.function.IntConsumer;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.graphics.drawable.RippleDrawable;
@@ -70,10 +72,16 @@ public class MainActivity extends Activity {
     private File project;          // dự án đang mở, null khi ở màn hình chính
     private EditText editor;
     private VideoView video;
-    private TextView subtitle, status;
+    private TextView status;
+    private SubtitleView subtitle;
+    private RegionBox blurBox;
+    private LinearLayout textPanel, blurPanel;
+    private SeekBar sizeBar, blurBar;
+    private boolean blurOn;
     private List<long[]> times = new ArrayList<>();
     private List<String> texts = new ArrayList<>();
     private boolean busy;
+    private int blurRequest;
     private volatile boolean stop;
     private Timeline timeline;
     private RegionBox box;
@@ -289,11 +297,16 @@ public class MainActivity extends Activity {
             video.setOnPreparedListener(p -> video.seekTo(1));
             video.setVideoURI(Uri.parse(uri));
             stage.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-            subtitle = label("", 18);
-            subtitle.setTextColor(Color.WHITE);
-            subtitle.setShadowLayer(6, 0, 0, Color.BLACK);
-            subtitle.setGravity(Gravity.CENTER);
-            stage.addView(subtitle, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+            String savedBlur = read(new File(dir, "blur"));
+            blurOn = !savedBlur.isEmpty();
+            blurBox = new RegionBox(this, video, savedBlur, Color.WHITE);
+            blurBox.handles = false;
+            blurBox.setVisibility(blurOn ? View.VISIBLE : View.GONE);
+            blurBox.changed = () -> { saveBlur(); previewBlur(); };
+            stage.addView(blurBox, new FrameLayout.LayoutParams(-1, -1));
+            subtitle = new SubtitleView(this, video, read(new File(dir, "style")),
+                    () -> write(new File(dir, "style"), subtitle.save()));
+            stage.addView(subtitle, new FrameLayout.LayoutParams(-1, -1));
             box = new RegionBox(this, video, read(new File(dir, "region")), ACCENT);
             box.setVisibility(View.GONE);
             stage.addView(box, new FrameLayout.LayoutParams(-1, -1));
@@ -339,6 +352,38 @@ public class MainActivity extends Activity {
         ocrPanel.setVisibility(View.GONE);
         screen.addView(ocrPanel);
 
+        if (video != null) {
+            textPanel = panel("Kéo chữ trên video để đổi vị trí. Cỡ chữ:");
+            sizeBar = slider(100, Math.round((subtitle.size - .025f) / .1f * 100), value -> {
+                subtitle.size = .025f + value / 1000f;
+                subtitle.invalidate();
+                write(new File(dir, "style"), subtitle.save());
+            });
+            textPanel.addView(sizeBar);
+            textPanel.addView(button("Đặt lại vị trí", () -> {
+                subtitle.cx = .5f;
+                subtitle.cy = .9f;
+                sizeBar.setProgress(30);
+                subtitle.invalidate();
+                write(new File(dir, "style"), subtitle.save());
+            }), spaced(-1, 0));
+            textPanel.addView(button("Xong", this::closePanels), spaced(-1, 0));
+            screen.addView(textPanel);
+
+            blurPanel = panel("Kéo khung để di chuyển, kéo góc để đổi kích thước. Độ mờ:");
+            String[] saved = read(new File(dir, "blur")).split(" ");
+            blurBar = slider(100, saved.length == 5 ? Math.round(Float.parseFloat(saved[4]) * 100) : 60,
+                    value -> { saveBlur(); previewBlur(); });
+            blurPanel.addView(blurBar);
+            blurPanel.addView(button("Xoá vùng mờ", () -> {
+                blurOn = false;
+                new File(dir, "blur").delete();
+                closePanels();
+            }), spaced(-1, 0));
+            blurPanel.addView(button("Xong", this::closePanels), spaced(-1, 0));
+            screen.addView(blurPanel);
+        }
+
         status = label("", 13);
         screen.addView(status);
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -348,6 +393,8 @@ public class MainActivity extends Activity {
         LinearLayout tools = new LinearLayout(this);
         if (video != null) {
             addAction(tools, "⛶\nTạo phụ đề", () -> showOcr(true));
+            addAction(tools, "T\nKiểu chữ", this::openText);
+            addAction(tools, "▒\nLàm mờ", this::openBlur);
             addAction(tools, "✎\nSửa chữ", () -> {
                 persist();
                 showOcr(false);
@@ -389,9 +436,106 @@ public class MainActivity extends Activity {
 
     private void showOcr(boolean on) {
         if (box == null) return;
+        closePanels();
         if (on) { video.pause(); editor.setVisibility(View.GONE); }
         box.setVisibility(on ? View.VISIBLE : View.GONE);
         ocrPanel.setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+
+    private void closePanels() {
+        if (textPanel == null) return;
+        textPanel.setVisibility(View.GONE);
+        blurPanel.setVisibility(View.GONE);
+        box.setVisibility(View.GONE);
+        ocrPanel.setVisibility(View.GONE);
+        subtitle.editing = false;
+        subtitle.invalidate();
+        blurBox.handles = false;
+        blurBox.preview(null);
+        blurBox.setVisibility(blurOn ? View.VISIBLE : View.GONE);
+    }
+
+    private void openText() {
+        closePanels();
+        video.pause();
+        editor.setVisibility(View.GONE);
+        subtitle.editing = true;
+        subtitle.invalidate();
+        textPanel.setVisibility(View.VISIBLE);
+    }
+
+    private void openBlur() {
+        closePanels();
+        video.pause();
+        editor.setVisibility(View.GONE);
+        blurOn = true;
+        blurBox.handles = true;
+        blurBox.setVisibility(View.VISIBLE);
+        blurPanel.setVisibility(View.VISIBLE);
+        saveBlur();
+        previewBlur();
+    }
+
+    private float[] blurArea() {
+        float[] r = blurBox.region();
+        return new float[] {r[0], r[1], r[2], r[3], blurBar.getProgress() / 100f};
+    }
+
+    private void saveBlur() {
+        if (!blurOn || project == null) return;
+        float[] a = blurArea();
+        write(new File(project, "blur"), a[0] + " " + a[1] + " " + a[2] + " " + a[3] + " " + a[4]);
+    }
+
+    /** Xem trước độ mờ trên khung hình đang dừng (gần đúng so với video xuất ra). */
+    private void previewBlur() {
+        if (project == null || blurBox == null) return;
+        RegionBox target = blurBox;
+        float[] area = blurArea();
+        Uri uri = Uri.parse(read(new File(project, "video")));
+        long at = video.getCurrentPosition();
+        int request = ++blurRequest;
+        new Thread(() -> {
+            MediaMetadataRetriever source = new MediaMetadataRetriever();
+            try {
+                source.setDataSource(this, uri);
+                Bitmap part = crop(source, at, area);
+                if (part == null) return;
+                // thu nhỏ rồi phóng to lại cho ra hiệu ứng mờ
+                float frameHeight = part.getHeight() / Math.max(.01f, area[3] - area[1]);
+                float shrink = Math.max(1, BlurEffect.radius(area[4]) * frameHeight);
+                Bitmap small = Bitmap.createScaledBitmap(part, Math.max(1, (int) (part.getWidth() / shrink)),
+                        Math.max(1, (int) (part.getHeight() / shrink)), true);
+                ui.post(() -> {
+                    if (request == blurRequest && target.handles) target.preview(small);
+                });
+            } catch (Exception e) {
+                ui.post(() -> toast("Không xem trước được độ mờ"));
+            } finally {
+                try { source.release(); } catch (Exception ignored) { }
+            }
+        }).start();
+    }
+
+    private LinearLayout panel(String hint) {
+        LinearLayout p = column();
+        p.setBackground(rounded(CARD));
+        p.setPadding(dp(12), dp(8), dp(12), dp(8));
+        p.addView(label(hint, 14));
+        p.setVisibility(View.GONE);
+        return p;
+    }
+
+    private SeekBar slider(int max, int value, IntConsumer onChange) {
+        SeekBar s = new SeekBar(this);
+        s.setMax(max);
+        s.setProgress(value);
+        s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int v, boolean fromUser) { if (fromUser) onChange.accept(v); }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) { }
+        });
+        return s;
     }
 
     private void startOcr() {
@@ -417,7 +561,7 @@ public class MainActivity extends Activity {
         File cache = new File(dir, "ocr.tsv");
         String old = read(cache);
         StringBuilder done = new StringBuilder(old.startsWith(region + "\n") ? old : region + "\n");
-        showOcr(false);
+        closePanels();
         begin("Đang quét…");
         new Thread(() -> {
             MediaMetadataRetriever source = new MediaMetadataRetriever();
@@ -543,10 +687,11 @@ public class MainActivity extends Activity {
             String turn = info.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
             if ("90".equals(turn) || "270".equals(turn)) { int swap = w; w = h; h = swap; }
             video.pause();
-            showOcr(false);
+            closePanels();
             begin("Đang xuất video 0%");
+            float[] style = {subtitle.cx, subtitle.cy, subtitle.size};
             exporting = Burner.start(this, source, rendering().getPath(), w, h, times, texts,
-                    error -> exportDone(error, target));
+                    style, blurOn ? blurArea() : null, error -> exportDone(error, target));
             exportTarget = target;
             ui.post(exportTick);
         } catch (Exception e) {
@@ -602,6 +747,8 @@ public class MainActivity extends Activity {
         if (video != null) video.stopPlayback();
         video = null;
         box = null;
+        blurBox = null;
+        textPanel = null;
         editor = null;
         project = null;
     }

@@ -27,12 +27,12 @@ import java.util.function.Consumer;
 /** Ghi phụ đề lên hình bằng bộ mã hoá của máy. Phải gọi từ luồng giao diện. */
 final class Burner {
     static Transformer start(Context context, Uri video, String output, int width, int height,
-            List<long[]> times, List<String> texts, Consumer<Exception> done) {
-        int size = Math.max(18, Math.min(width, height) / 18);
-        int perLine = Math.max(12, (int) (width * 0.9f / (size * 0.55f)));
+            List<long[]> times, List<String> texts, float[] style, float[] blur, Consumer<Exception> done) {
+        int size = Math.max(10, Math.round(style[2] * height));
+        int perLine = perLine(width, size);
         OverlaySettings settings = new OverlaySettings.Builder()
-                .setBackgroundFrameAnchor(0f, -0.9f)  // sát đáy
-                .setOverlayFrameAnchor(0f, -1f)
+                .setBackgroundFrameAnchor(2 * style[0] - 1, 1 - 2 * style[1])  // toạ độ -1..1, trục y hướng lên
+                .setOverlayFrameAnchor(0f, 0f)
                 .build();
         TextOverlay overlay = new TextOverlay() {
             @Override
@@ -55,8 +55,10 @@ final class Burner {
                 return settings;
             }
         };
-        Effects effects = new Effects(ImmutableList.of(),
-                ImmutableList.<Effect>of(new OverlayEffect(ImmutableList.<TextureOverlay>of(overlay))));
+        ImmutableList.Builder<Effect> video_ = ImmutableList.builder();
+        if (blur != null) video_.add(new BlurEffect(blur));  // làm mờ trước để chữ Việt nằm đè lên
+        video_.add(new OverlayEffect(ImmutableList.<TextureOverlay>of(overlay)));
+        Effects effects = new Effects(ImmutableList.of(), video_.build());
         Transformer transformer = new Transformer.Builder(context)
                 .addListener(new Transformer.Listener() {
                     @Override
@@ -74,7 +76,11 @@ final class Burner {
         return transformer;
     }
 
-    private static String wrap(String text, int perLine) {
+    static int perLine(int width, float size) {
+        return Math.max(12, (int) (width * 0.9f / (size * 0.55f)));
+    }
+
+    static String wrap(String text, int perLine) {
         StringBuilder out = new StringBuilder();
         int length = 0;
         for (String word : text.split(" ")) {
