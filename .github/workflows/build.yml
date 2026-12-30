@@ -15,6 +15,11 @@ jobs:
       - run: rustup target add aarch64-linux-android && cargo install cargo-ndk --locked
       - run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release
         working-directory: core
+      # giữ một chữ ký cho mọi lần build để cài đè không mất dữ liệu
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
