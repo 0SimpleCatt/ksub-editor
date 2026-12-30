@@ -1,6 +1,10 @@
 package vn.ksub.editor;
 
 import android.app.Activity;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.Typeface;
+import android.content.res.ColorStateList;
 import androidx.media3.transformer.Transformer;
 import androidx.media3.transformer.ProgressHolder;
 import android.widget.ProgressBar;
@@ -56,6 +60,7 @@ public class MainActivity extends Activity {
 
     private static final int PICK_VIDEO = 1, OPEN_SRT = 2, SAVE_SRT = 3, SAVE_VIDEO = 4;
     private static final int ACCENT = 0xFFFF7A9E;
+    private static final int BACK = 0xFF0F1014, CARD = 0xFF1E2028, TEXT = 0xFFF2F3F5, DIM = 0xFF9AA0AD;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private FrameLayout page;
@@ -74,6 +79,7 @@ public class MainActivity extends Activity {
     private TextView clock;
     private ProgressBar bar;
     private Transformer exporting;
+    private Button stopButton;
     private Uri exportTarget;
     private Button play;
     private int tab;
@@ -100,13 +106,14 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         LinearLayout root = column();
         root.setFitsSystemWindows(true);
+        root.setBackgroundColor(BACK);
         page = new FrameLayout(this);
         root.addView(page, new LinearLayout.LayoutParams(-1, 0, 1));
         tabs = new LinearLayout(this);
-        String[] names = {"Chỉnh sửa", "Công cụ", "Hệ thống"};
+        String[] names = {"✦\nChỉnh sửa", "▦\nCông cụ", "⚙\nHệ thống"};
         for (int i = 0; i < names.length; i++) {
             int index = i;
-            tabs.addView(button(names[i], () -> showTab(index)), new LinearLayout.LayoutParams(0, -2, 1));
+            tabs.addView(button(names[i], () -> showTab(index)), spaced(0, 1));
         }
         root.addView(tabs);
         setContentView(root);
@@ -155,11 +162,12 @@ public class MainActivity extends Activity {
         tab = index;
         tabs.setVisibility(View.VISIBLE);
         for (int i = 0; i < tabs.getChildCount(); i++)
-            ((Button) tabs.getChildAt(i)).setTextColor(i == index ? ACCENT : Color.LTGRAY);
+            style((Button) tabs.getChildAt(i), i == index ? 0x33FF7A9E : Color.TRANSPARENT, i == index ? ACCENT : DIM);
         LinearLayout list = column();
-        list.setPadding(32, 32, 32, 32);
-        TextView title = label("Ksub Editor", 26);
+        list.setPadding(dp(16), dp(16), dp(16), dp(16));
+        TextView title = label("Ksub Editor", 28);
         title.setTextColor(ACCENT);
+        title.setTypeface(null, Typeface.BOLD);
         list.addView(title);
         if (index == 0) projectsTab(list);
         else if (index == 1) {
@@ -173,9 +181,13 @@ public class MainActivity extends Activity {
     }
 
     private void projectsTab(LinearLayout list) {
-        list.addView(button("＋ Dự án mới (chọn video)", () -> startActivityForResult(
+        Button create = button("＋\nDự án mới\nQuét phụ đề · Dịch · Xuất video", () -> startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*"),
-                PICK_VIDEO)));
+                PICK_VIDEO));
+        style(create, ACCENT, BACK);
+        create.setTextSize(17);
+        create.setMinHeight(dp(150));
+        list.addView(create, spaced(-1, 0));
         File[] all = new File(getFilesDir(), "projects").listFiles(File::isDirectory);
         if (all == null || all.length == 0) { list.addView(label("Chưa có dự án nào", 14)); return; }
         Arrays.sort(all, Collections.reverseOrder());
@@ -188,7 +200,9 @@ public class MainActivity extends Activity {
                         .setNegativeButton("Huỷ", null).show();
                 return true;
             });
-            list.addView(b);
+            b.setGravity(Gravity.CENTER_VERTICAL);
+            b.setMinHeight(dp(64));
+            list.addView(b, spaced(-1, 0));
         }
     }
 
@@ -244,11 +258,19 @@ public class MainActivity extends Activity {
         LinearLayout screen = column();
 
         LinearLayout top = new LinearLayout(this);
-        top.addView(button("←", this::onBackPressed));
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(4), dp(4), dp(4), dp(4));
+        Button back = button("←", this::onBackPressed);
+        style(back, Color.TRANSPARENT, TEXT);
+        back.setTextSize(22);
+        top.addView(back);
         TextView name = label(read(new File(dir, "name")), 14);
         name.setSingleLine();
         top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-        top.addView(button("Xuất", () -> { if (!busy) chooseExport(); }));
+        Button out = button("Xuất", () -> { if (!busy) chooseExport(); });
+        style(out, ACCENT, BACK);
+        out.setTypeface(null, Typeface.BOLD);
+        top.addView(out, spaced(-2, 0));
         screen.addView(top);
 
         editor = new EditText(this);
@@ -276,10 +298,15 @@ public class MainActivity extends Activity {
             screen.addView(stage, new LinearLayout.LayoutParams(-1, 0, 3));
 
             LinearLayout controls = new LinearLayout(this);
-            play = button("▶", () -> { if (video.isPlaying()) video.pause(); else video.start(); });
-            controls.addView(play);
+            controls.setGravity(Gravity.CENTER_VERTICAL);
             clock = label("", 13);
-            controls.addView(clock);
+            clock.setTextColor(DIM);
+            controls.addView(clock, new LinearLayout.LayoutParams(0, -2, 1));
+            play = button("▶", () -> { if (video.isPlaying()) video.pause(); else video.start(); });
+            style(play, Color.TRANSPARENT, TEXT);
+            play.setTextSize(22);
+            controls.addView(play);
+            controls.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
             screen.addView(controls);
             timeline = new Timeline(this, ACCENT, ms -> video.seekTo(ms));
             screen.addView(timeline, new LinearLayout.LayoutParams(-1, dp(64)));
@@ -288,9 +315,13 @@ public class MainActivity extends Activity {
         screen.addView(editor, new LinearLayout.LayoutParams(-1, 0, 2));
 
         ocrPanel = column();
+        ocrPanel.setBackground(rounded(CARD));
+        ocrPanel.setPadding(dp(12), dp(8), dp(12), dp(8));
         ocrPanel.addView(label("Engine nhận dạng: OCR Gemini API\nKéo khung trên video cho vừa dòng phụ đề.", 14));
-        ocrPanel.addView(button("✂ Bắt đầu", this::startOcr));
-        ocrPanel.addView(button("Đóng", () -> showOcr(false)));
+        Button start = button("✂ Bắt đầu", this::startOcr);
+        style(start, ACCENT, BACK);
+        ocrPanel.addView(start, spaced(-1, 0));
+        ocrPanel.addView(button("Đóng", () -> showOcr(false)), spaced(-1, 0));
         ocrPanel.setVisibility(View.GONE);
         screen.addView(ocrPanel);
 
@@ -302,24 +333,30 @@ public class MainActivity extends Activity {
 
         LinearLayout tools = new LinearLayout(this);
         if (video != null) {
-            addAction(tools, "Tạo phụ đề", () -> showOcr(true));
-            addAction(tools, "Phụ đề", () -> {
+            addAction(tools, "⛶\nTạo phụ đề", () -> showOcr(true));
+            addAction(tools, "✎\nSửa chữ", () -> {
                 persist();
                 showOcr(false);
                 editor.setVisibility(editor.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
             });
         }
-        addAction(tools, "Nhập SRT", () -> startActivityForResult(
+        addAction(tools, "＋\nNhập SRT", () -> startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN_SRT));
-        addAction(tools, "Dịch Gemini", this::translate);
-        tools.addView(button("Dừng", () -> { if (!busy) return;
+        addAction(tools, "文A\nDịch", this::translate);
+        stopButton = button("■\nDừng", () -> { if (!busy) return;
             stop = true;
             status.setText("Đang dừng…");
             if (exporting != null) {
                 exporting.cancel();
                 exportDone(new IOException("Đã dừng"), null);
-            } }));
+            } });
+        style(stopButton, Color.TRANSPARENT, ACCENT);
+        stopButton.setVisibility(View.GONE);
+        tools.addView(stopButton);
         HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setBackgroundColor(CARD);
+        scroll.setFillViewport(true);
+        tools.setGravity(Gravity.CENTER);
         scroll.addView(tools);
         screen.addView(scroll);
 
@@ -330,7 +367,10 @@ public class MainActivity extends Activity {
     }
 
     private void addAction(LinearLayout bar, String text, Runnable action) {
-        bar.addView(button(text, () -> { if (!busy) action.run(); }));
+        Button b = button(text, () -> { if (!busy) action.run(); });
+        style(b, Color.TRANSPARENT, TEXT);
+        b.setTextSize(13);
+        bar.addView(b, new LinearLayout.LayoutParams(dp(92), dp(68)));
     }
 
     private void showOcr(boolean on) {
@@ -432,6 +472,7 @@ public class MainActivity extends Activity {
     private void begin(String message) {
         busy = true;
         stop = false;
+        stopButton.setVisibility(View.VISIBLE);
         editor.setEnabled(false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         status.setText(message);
@@ -616,6 +657,7 @@ public class MainActivity extends Activity {
 
     private void endJob(String message) {
         busy = false;
+        if (stopButton != null) stopButton.setVisibility(View.GONE);
         if (bar != null) bar.setVisibility(View.GONE);
         if (editor != null) editor.setEnabled(true);
         if (status != null) status.setText(message);
@@ -718,8 +760,31 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
+        b.setStateListAnimator(null);
+        b.setPadding(dp(14), dp(8), dp(14), dp(8));
+        b.setMinWidth(dp(48));
+        b.setMinimumWidth(dp(48));
+        style(b, CARD, TEXT);
         b.setOnClickListener(v -> action.run());
         return b;
+    }
+
+    private void style(Button b, int fill, int text) {
+        b.setTextColor(text);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), rounded(fill), rounded(Color.WHITE)));
+    }
+
+    private GradientDrawable rounded(int fill) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(dp(14));
+        return shape;
+    }
+
+    private LinearLayout.LayoutParams spaced(int width, float weight) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(width, -2, weight);
+        p.setMargins(dp(4), dp(6), dp(4), dp(6));
+        return p;
     }
 
     private void toast(String message) {
