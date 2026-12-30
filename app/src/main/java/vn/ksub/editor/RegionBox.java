@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.RectF;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -49,7 +50,7 @@ final class RegionBox extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (preview != null) canvas.drawBitmap(preview, null, new RectF(x(r[0]), y(r[1]), x(r[2]), y(r[3])), paint);
+        if (preview != null) drawGlass(canvas);
         if (!handles) return;
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(2 * density);
@@ -57,6 +58,24 @@ final class RegionBox extends View {
         paint.setStyle(Paint.Style.FILL);
         canvas.drawCircle(x(r[0]), y(r[1]), 9 * density, paint);
         canvas.drawCircle(x(r[2]), y(r[3]), 9 * density, paint);
+    }
+
+    /** Xem trước kính lỏng (không có phần bẻ cong mép như video xuất ra). */
+    private void drawGlass(Canvas canvas) {
+        RectF area = new RectF(x(r[0]), y(r[1]), x(r[2]), y(r[3]));
+        float radius = Math.min(area.width(), area.height()) * .3f;
+        Path shape = new Path();
+        shape.addRoundRect(area, radius, radius, Path.Direction.CW);
+        canvas.save();
+        canvas.clipPath(shape);
+        canvas.drawBitmap(preview, null, area, paint);
+        canvas.drawColor(0x22FFFFFF);
+        canvas.restore();
+        Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        rim.setStyle(Paint.Style.STROKE);
+        rim.setStrokeWidth(1.5f * density);
+        rim.setColor(0x99FFFFFF);
+        canvas.drawPath(shape, rim);
     }
 
     @Override

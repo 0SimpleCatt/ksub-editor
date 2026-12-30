@@ -381,7 +381,7 @@ public class MainActivity extends Activity {
                 subtitle.invalidate();
                 write(new File(dir, "style"), subtitle.save());
             });
-            textPanel.addView(sizeBar);
+            textPanel.addView(numbered(sizeBar));
             textPanel.addView(button("Đặt lại vị trí", () -> {
                 subtitle.cx = .5f;
                 subtitle.cy = .9f;
@@ -396,7 +396,7 @@ public class MainActivity extends Activity {
             String[] saved = read(new File(dir, "blur")).split(" ");
             blurBar = slider(100, saved.length == 5 ? Math.round(Float.parseFloat(saved[4]) * 100) : 60,
                     value -> { saveBlur(); previewBlur(); });
-            blurPanel.addView(blurBar);
+            blurPanel.addView(numbered(blurBar));
             blurPanel.addView(button("Xoá vùng mờ", () -> {
                 blurOn = false;
                 new File(dir, "blur").delete();
@@ -551,12 +551,26 @@ public class MainActivity extends Activity {
         return p;
     }
 
+    /** Thanh kéo có số hiện phía trước. */
+    private LinearLayout numbered(SeekBar s) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView number = label(String.valueOf(s.getProgress()), 16);
+        row.addView(number, new LinearLayout.LayoutParams(dp(40), -2));
+        row.addView(s, new LinearLayout.LayoutParams(0, -2, 1));
+        s.setTag(number);
+        return row;
+    }
+
     private SeekBar slider(int max, int value, IntConsumer onChange) {
         SeekBar s = new SeekBar(this);
         s.setMax(max);
         s.setProgress(value);
         s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar bar, int v, boolean fromUser) { if (fromUser) onChange.accept(v); }
+            @Override public void onProgressChanged(SeekBar bar, int v, boolean fromUser) {
+                if (bar.getTag() != null) ((TextView) bar.getTag()).setText(String.valueOf(v));
+                if (fromUser) onChange.accept(v);
+            }
             @Override public void onStartTrackingTouch(SeekBar bar) { }
             @Override public void onStopTrackingTouch(SeekBar bar) { }
         });

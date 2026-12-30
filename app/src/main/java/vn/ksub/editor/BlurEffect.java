@@ -15,19 +15,36 @@ final class BlurEffect implements GlEffect {
     private static final String VERTEX = "attribute vec4 aFramePosition;\n"
             + "varying vec2 vUv;\n"
             + "void main() { gl_Position = aFramePosition; vUv = aFramePosition.xy * 0.5 + 0.5; }\n";
+    // Kính lỏng: khung bo tròn, mờ, mép bẻ cong hình như thấu kính, viền sáng. Đơn vị theo chiều cao khung hình.
     private static final String FRAGMENT = "precision mediump float;\n"
             + "uniform sampler2D uTexSampler;\n"
             + "uniform vec4 uRect;\n"
             + "uniform vec2 uStep;\n"
+            + "uniform float uAspect;\n"  // cao / rộng
             + "varying vec2 vUv;\n"
+            + "float box(vec2 p, vec2 b, float r) {\n"
+            + "  vec2 q = abs(p) - b + r;\n"
+            + "  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
+            + "}\n"
             + "void main() {\n"
-            + "  if (vUv.x < uRect.x || vUv.y < uRect.y || vUv.x > uRect.z || vUv.y > uRect.w) {\n"
-            + "    gl_FragColor = texture2D(uTexSampler, vUv); return;\n"
-            + "  }\n"
+            + "  vec2 toP = vec2(1.0 / uAspect, 1.0);\n"
+            + "  vec2 p = (vUv - (uRect.xy + uRect.zw) * 0.5) * toP;\n"
+            + "  vec2 b = (uRect.zw - uRect.xy) * 0.5 * toP;\n"
+            + "  float r = min(b.x, b.y) * 0.6;\n"
+            + "  float d = box(p, b, r);\n"
+            + "  if (d > 0.0) { gl_FragColor = texture2D(uTexSampler, vUv); return; }\n"
+            + "  vec2 e = vec2(0.002, 0.0);\n"
+            + "  vec2 n = normalize(vec2(box(p + e.xy, b, r) - box(p - e.xy, b, r),\n"
+            + "      box(p + e.yx, b, r) - box(p - e.yx, b, r)) + 0.00001);\n"
+            + "  float bevel = min(b.x, b.y) * 0.5;\n"
+            + "  float edge = clamp(1.0 + d / bevel, 0.0, 1.0);\n"
+            + "  vec2 uv = vUv - n * edge * edge * bevel * vec2(uAspect, 1.0);\n"
             + "  vec4 sum = vec4(0.0);\n"
             + "  for (int x = -6; x <= 6; x++) for (int y = -6; y <= 6; y++)\n"
-            + "    sum += texture2D(uTexSampler, vUv + vec2(float(x), float(y)) * uStep);\n"
-            + "  gl_FragColor = sum / 169.0;\n"
+            + "    sum += texture2D(uTexSampler, uv + vec2(float(x), float(y)) * uStep);\n"
+            + "  vec3 color = mix(sum.rgb / 169.0, vec3(1.0), 0.1 + 0.08 * edge);\n"
+            + "  float rim = smoothstep(-0.006, 0.0, d) * (0.25 + 0.55 * abs(dot(n, vec2(-0.6, 0.8))));\n"
+            + "  gl_FragColor = vec4(mix(color, vec3(1.0), rim), 1.0);\n"
             + "}\n";
 
     private final float[] area;  // trái, trên, phải, dưới, độ mờ (0..1)
@@ -72,6 +89,7 @@ final class BlurEffect implements GlEffect {
                 program.setFloatsUniform("uRect", new float[] {area[0], 1 - area[3], area[2], 1 - area[1]});
                 float step = radius(area[4]) / 6;
                 program.setFloatsUniform("uStep", new float[] {step * aspect, step});
+                program.setFloatUniform("uAspect", aspect);
                 program.bindAttributesAndUniforms();
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             } catch (GlUtil.GlException e) {
