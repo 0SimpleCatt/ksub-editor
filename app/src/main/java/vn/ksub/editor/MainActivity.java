@@ -1,6 +1,7 @@
 package vn.ksub.editor;
 
 import android.app.Activity;
+import android.media.MediaPlayer;
 import android.widget.SeekBar;
 import java.util.function.IntConsumer;
 import android.widget.RadioButton;
@@ -82,6 +83,9 @@ public class MainActivity extends Activity {
     private List<String> texts = new ArrayList<>();
     private boolean busy;
     private int blurRequest;
+    private MediaPlayer player;
+    private boolean seeking;
+    private int wanted = -1;
     private volatile boolean stop;
     private Timeline timeline;
     private RegionBox box;
@@ -104,10 +108,13 @@ public class MainActivity extends Activity {
             for (int i = 0; i < times.size(); i++)
                 if (t >= times.get(i)[0] && t < times.get(i)[1]) now = texts.get(i);
             subtitle.setText(now);
-            timeline.show(times, t, video.getDuration());
+            boolean panel = editor.getVisibility() == View.VISIBLE || textPanel.getVisibility() == View.VISIBLE
+                    || blurPanel.getVisibility() == View.VISIBLE || ocrPanel.getVisibility() == View.VISIBLE;
+            timeline.setVisibility(panel ? View.GONE : View.VISIBLE);
+            timeline.show(times, texts, video.getDuration());
             clock.setText(time(t) + " / " + time(video.getDuration()));
             play.setText(video.isPlaying() ? "❚❚" : "▶");
-            ui.postDelayed(this, 200);
+            ui.postDelayed(this, 50);
         }
     };
 
@@ -191,9 +198,7 @@ public class MainActivity extends Activity {
     }
 
     private void projectsTab(LinearLayout list) {
-        Button create = button("＋\nDự án mới\nQuét phụ đề · Dịch · Xuất video", () -> startActivityForResult(
-                new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*"),
-                PICK_VIDEO));
+        Button create = button("＋\nDự án mới\nQuét phụ đề · Dịch · Xuất video", this::pickVideo);
         style(create, ACCENT, BACK);
         create.setTextSize(17);
         create.setMinHeight(dp(150));
@@ -276,7 +281,10 @@ public class MainActivity extends Activity {
         top.addView(back);
         TextView name = label(read(new File(dir, "name")), 14);
         name.setSingleLine();
-        top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        name.setVisibility(View.GONE);
+        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        top.addView(button("+ Dự án mới", () -> { if (!busy) pickVideo(); }));
+        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         Button out = button("Xuất", () -> { if (!busy) chooseExport(); });
         style(out, ACCENT, BACK);
         out.setTypeface(null, Typeface.BOLD);
@@ -294,7 +302,15 @@ public class MainActivity extends Activity {
             stage.setBackgroundColor(Color.BLACK);
             video = new VideoView(this);
             video.setOnErrorListener((p, a, c) -> { toast("Không phát được video này"); return true; });
-            video.setOnPreparedListener(p -> video.seekTo(1));
+            video.setOnPreparedListener(p -> {
+                player = p;
+                seeking = false;
+                p.setOnSeekCompleteListener(done -> {
+                    seeking = false;
+                    if (wanted >= 0) seek(wanted);
+                });
+                video.seekTo(1);
+            });
             video.setVideoURI(Uri.parse(uri));
             stage.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
             String savedBlur = read(new File(dir, "blur"));
@@ -323,8 +339,14 @@ public class MainActivity extends Activity {
             controls.addView(play);
             controls.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
             screen.addView(controls);
-            timeline = new Timeline(this, ACCENT, ms -> video.seekTo(ms));
-            screen.addView(timeline, new LinearLayout.LayoutParams(-1, dp(64)));
+            timeline = new Timeline(this, Uri.parse(uri), ACCENT, new Timeline.Listener() {
+                @Override public int position() { return video == null ? 0 : video.getCurrentPosition(); }
+                @Override public boolean playing() { return video != null && video.isPlaying(); }
+                @Override public void seek(int ms) { MainActivity.this.seek(ms); }
+                @Override public void edit(int index) { editCue(index); }
+                @Override public void move(int index, long start) { moveCue(index, start); }
+            });
+            screen.addView(timeline, new LinearLayout.LayoutParams(-1, dp(180)));
             editor.setVisibility(View.GONE);
         }
         screen.addView(editor, new LinearLayout.LayoutParams(-1, 0, 2));
@@ -392,19 +414,19 @@ public class MainActivity extends Activity {
 
         LinearLayout tools = new LinearLayout(this);
         if (video != null) {
-            addAction(tools, "⛶\nTạo phụ đề", () -> showOcr(true));
-            addAction(tools, "T\nKiểu chữ", this::openText);
-            addAction(tools, "▒\nLàm mờ", this::openBlur);
-            addAction(tools, "✎\nSửa chữ", () -> {
+            addAction(tools, "Tạo phụ đề", R.drawable.ic_scan, () -> showOcr(true));
+            addAction(tools, "Kiểu chữ", R.drawable.ic_text, this::openText);
+            addAction(tools, "Làm mờ", R.drawable.ic_blur, this::openBlur);
+            addAction(tools, "Phụ đề", R.drawable.ic_subtitle, () -> {
                 persist();
                 showOcr(false);
                 editor.setVisibility(editor.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
             });
         }
-        addAction(tools, "＋\nNhập SRT", () -> startActivityForResult(
+        addAction(tools, "Nhập SRT", R.drawable.ic_import, () -> startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN_SRT));
-        addAction(tools, "文A\nDịch", this::translate);
-        stopButton = button("■\nDừng", () -> { if (!busy) return;
+        addAction(tools, "Dịch", R.drawable.ic_translate, this::translate);
+        stopButton = button("Dừng", () -> { if (!busy) return;
             stop = true;
             status.setText("Đang dừng…");
             if (exporting != null) {
@@ -412,6 +434,7 @@ public class MainActivity extends Activity {
                 exportDone(new IOException("Đã dừng"), null);
             } });
         style(stopButton, Color.TRANSPARENT, ACCENT);
+        stopButton.setCompoundDrawablesWithIntrinsicBounds(0, R.drawable.ic_stop, 0, 0);
         stopButton.setVisibility(View.GONE);
         tools.addView(stopButton);
         HorizontalScrollView scroll = new HorizontalScrollView(this);
@@ -427,11 +450,13 @@ public class MainActivity extends Activity {
         if (video != null) ui.post(tick);
     }
 
-    private void addAction(LinearLayout bar, String text, Runnable action) {
+    private void addAction(LinearLayout bar, String text, int icon, Runnable action) {
         Button b = button(text, () -> { if (!busy) action.run(); });
         style(b, Color.TRANSPARENT, TEXT);
-        b.setTextSize(13);
-        bar.addView(b, new LinearLayout.LayoutParams(dp(92), dp(68)));
+        b.setTextSize(12);
+        b.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
+        b.setCompoundDrawablePadding(dp(4));
+        bar.addView(b, new LinearLayout.LayoutParams(dp(84), dp(76)));
     }
 
     private void showOcr(boolean on) {
@@ -536,6 +561,64 @@ public class MainActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar bar) { }
         });
         return s;
+    }
+
+    private void pickVideo() {
+        persist();
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("video/*"), PICK_VIDEO);
+    }
+
+    /** Tua chính xác; đang tua dở thì chỉ nhớ đích mới nhất để không dồn lệnh. */
+    private void seek(int ms) {
+        if (video == null) return;
+        if (player == null) { video.seekTo(ms); return; }
+        if (seeking) { wanted = ms; return; }
+        seeking = true;
+        wanted = -1;
+        player.seekTo(ms, MediaPlayer.SEEK_CLOSEST);
+    }
+
+    private void editCue(int index) {
+        if (busy || index >= texts.size()) return;
+        video.pause();
+        EditText input = new EditText(this);
+        input.setText(texts.get(index));
+        new AlertDialog.Builder(this).setTitle("Sửa câu").setView(input)
+                .setPositiveButton("Lưu", (d, w) -> {
+                    String value = input.getText().toString().replaceAll("\\s+", " ").trim();
+                    if (value.isEmpty()) return;
+                    texts.set(index, value);
+                    writeCues();
+                })
+                .setNeutralButton("Xoá câu", (d, w) -> {
+                    texts.remove(index);
+                    times.remove(index);
+                    writeCues();
+                })
+                .setNegativeButton("Huỷ", null).show();
+    }
+
+    private void moveCue(int index, long start) {
+        if (busy || index >= times.size()) return;
+        long[] old = times.get(index);
+        times.set(index, new long[] {start, start + old[1] - old[0]});
+        writeCues();
+    }
+
+    /** Ghi lại SRT từ danh sách câu sau khi sửa trên timeline. */
+    private void writeCues() {
+        if (editor == null) return;
+        StringBuilder srt = new StringBuilder();
+        for (int i = 0; i < times.size(); i++)
+            srt.append(i + 1).append('\n').append(stamp(times.get(i)[0])).append(" --> ")
+                    .append(stamp(times.get(i)[1])).append('\n').append(texts.get(i)).append("\n\n");
+        editor.setText(srt);
+        persist();
+    }
+
+    private static String stamp(long ms) {
+        return String.format(Locale.ROOT, "%02d:%02d:%02d,%03d", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000);
     }
 
     private void startOcr() {
@@ -746,6 +829,10 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(tick);
         if (video != null) video.stopPlayback();
         video = null;
+        player = null;
+        wanted = -1;
+        if (timeline != null) timeline.release();
+        timeline = null;
         box = null;
         blurBox = null;
         textPanel = null;
