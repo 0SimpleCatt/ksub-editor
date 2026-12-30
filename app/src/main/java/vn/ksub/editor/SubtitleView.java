@@ -13,7 +13,7 @@ final class SubtitleView extends View {
     private final View video;
     private final Runnable changed;
     float cx = .5f, cy = .9f, size = .055f;  // tâm chữ và cỡ chữ theo tỉ lệ khung hình
-    boolean editing;
+    boolean editing, selected;  // selected: vẽ khung quanh chữ
     private String text = "";
     private float halfWidth, halfHeight, lastX, lastY;
 
@@ -55,6 +55,13 @@ final class SubtitleView extends View {
             canvas.drawRect(x - w, y, x + w, y + lineHeight, paint);
             paint.setColor(Color.WHITE);
             canvas.drawText(lines[i], x, y - paint.ascent(), paint);
+        }
+        if (selected) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2 * getResources().getDisplayMetrics().density);
+            paint.setColor(0xFF00E5FF);
+            canvas.drawRect(x - halfWidth, top, x + halfWidth, top + 2 * halfHeight, paint);
+            paint.setStyle(Paint.Style.FILL);
         }
     }
 

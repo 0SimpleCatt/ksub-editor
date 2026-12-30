@@ -1,0 +1,26 @@
+package vn.ksub.editor;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** javac -d /tmp/t app/src/main/java/vn/ksub/editor/Cues.java test/CuesTest.java && java -cp /tmp/t vn.ksub.editor.CuesTest */
+class CuesTest {
+    static void check(boolean ok) { if (!ok) throw new AssertionError(); }
+
+    public static void main(String[] args) {
+        List<long[]> t = new ArrayList<>();
+        List<String> s = new ArrayList<>();
+        check(Cues.add(t, s, 1000, 10000, "a b c d") == 0 && t.get(0)[1] == 3000);
+        check(Cues.add(t, s, 2000, 10000, "x") == -1);
+        check(Cues.add(t, s, 900, 10000, "x") == -1);
+        check(Cues.add(t, s, 9900, 10000, "x") == -1);
+        check(Cues.add(t, s, 5000, 10000, "e") == 1);
+        check(!Cues.split(t, s, 0, 1100));
+        check(Cues.split(t, s, 0, 2000) && s.get(0).equals("a b") && s.get(1).equals("c d") && t.get(1)[0] == 2000);
+        check(Cues.drag(t, 2, 1, -9999, 10000)[0] == 3000);
+        check(Cues.drag(t, 2, 1, 9999, 10000)[1] == 10000);
+        check(Cues.drag(t, 2, 2, 9999, 10000)[0] == 6800);
+        check(Cues.drag(t, 1, 3, 9999, 10000)[1] == 5000);
+        System.out.println("Cues OK");
+    }
+}

@@ -50,6 +50,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -63,7 +64,7 @@ public class MainActivity extends Activity {
 
     private static final int STEP_MS = 500, BATCH = 10;
 
-    private static final int PICK_VIDEO = 1, OPEN_SRT = 2, SAVE_SRT = 3, SAVE_VIDEO = 4;
+    private static final int PICK_VIDEO = 1, OPEN_SRT = 2, SAVE_SRT = 3, SAVE_VIDEO = 4, SAVE_COVER = 5;
     private static final int ACCENT = 0xFFFF7A9E;
     private static final int BACK = 0xFF0F1014, CARD = 0xFF1E2028, TEXT = 0xFFF2F3F5, DIM = 0xFF9AA0AD;
 
@@ -90,7 +91,11 @@ public class MainActivity extends Activity {
     private Timeline timeline;
     private RegionBox box;
     private LinearLayout ocrPanel;
-    private TextView clock;
+    private EditText cueText;
+    private LinearLayout menuRow;
+    private String menu = "main";
+    private int track, selected;  // clip đang chọn trên timeline
+    private final ArrayDeque<String> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
     private ProgressBar bar;
     private Transformer exporting;
     private Button stopButton;
@@ -107,12 +112,13 @@ public class MainActivity extends Activity {
             String now = "";
             for (int i = 0; i < times.size(); i++)
                 if (t >= times.get(i)[0] && t < times.get(i)[1]) now = texts.get(i);
+            subtitle.selected = track == Timeline.TEXT && selected < times.size()
+                    && t >= times.get(selected)[0] && t < times.get(selected)[1];
             subtitle.setText(now);
             boolean panel = editor.getVisibility() == View.VISIBLE || textPanel.getVisibility() == View.VISIBLE
                     || blurPanel.getVisibility() == View.VISIBLE || ocrPanel.getVisibility() == View.VISIBLE;
             timeline.setVisibility(panel ? View.GONE : View.VISIBLE);
-            timeline.show(times, texts, video.getDuration());
-            clock.setText(time(t) + " / " + time(video.getDuration()));
+            timeline.show(times, texts, video.getDuration(), track, selected);
             play.setText(video.isPlaying() ? "❚❚" : "▶");
             ui.postDelayed(this, 50);
         }
@@ -166,6 +172,7 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (busy) toast("Đang xử lý. Bấm Dừng nếu muốn thoát");
+        else if (project != null && !menu.equals("main")) select(Timeline.NONE, 0);
         else if (project != null) { persist(); showTab(tab); }
         else super.onBackPressed();
     }
@@ -304,6 +311,7 @@ public class MainActivity extends Activity {
             video.setOnErrorListener((p, a, c) -> { toast("Không phát được video này"); return true; });
             video.setOnPreparedListener(p -> {
                 player = p;
+                applyVolume();
                 seeking = false;
                 p.setOnSeekCompleteListener(done -> {
                     seeking = false;
@@ -330,23 +338,31 @@ public class MainActivity extends Activity {
 
             LinearLayout controls = new LinearLayout(this);
             controls.setGravity(Gravity.CENTER_VERTICAL);
-            clock = label("", 13);
-            clock.setTextColor(DIM);
-            controls.addView(clock, new LinearLayout.LayoutParams(0, -2, 1));
+            controls.addView(control(R.drawable.ic_split, this::split));
+            controls.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 2));
             play = button("▶", () -> { if (video.isPlaying()) video.pause(); else video.start(); });
             style(play, Color.TRANSPARENT, TEXT);
             play.setTextSize(22);
             controls.addView(play);
             controls.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+            controls.addView(control(R.drawable.ic_undo, () -> step(undo, redo)));
+            controls.addView(control(R.drawable.ic_redo, () -> step(redo, undo)));
+            controls.addView(control(R.drawable.ic_subtitle, () -> {
+                persist();
+                boolean open = editor.getVisibility() != View.VISIBLE;
+                closePanels();
+                editor.setVisibility(open ? View.VISIBLE : View.GONE);
+            }));
             screen.addView(controls);
-            timeline = new Timeline(this, Uri.parse(uri), ACCENT, new Timeline.Listener() {
+            timeline = new Timeline(this, Uri.parse(uri), new Timeline.Listener() {
                 @Override public int position() { return video == null ? 0 : video.getCurrentPosition(); }
                 @Override public boolean playing() { return video != null && video.isPlaying(); }
                 @Override public void seek(int ms) { MainActivity.this.seek(ms); }
-                @Override public void edit(int index) { editCue(index); }
-                @Override public void move(int index, long start) { moveCue(index, start); }
+                @Override public void select(int to, int index) { MainActivity.this.select(to, index); }
+                @Override public void change(int index, long start, long end) { changeCue(index, start, end); }
+                @Override public void cover() { saveCover(); }
             });
-            screen.addView(timeline, new LinearLayout.LayoutParams(-1, dp(180)));
+            screen.addView(timeline, new LinearLayout.LayoutParams(-1, dp(184)));
             editor.setVisibility(View.GONE);
         }
         screen.addView(editor, new LinearLayout.LayoutParams(-1, 0, 2));
@@ -375,7 +391,13 @@ public class MainActivity extends Activity {
         screen.addView(ocrPanel);
 
         if (video != null) {
-            textPanel = panel("Kéo chữ trên video để đổi vị trí. Cỡ chữ:");
+            textPanel = panel("Sửa chữ. Kéo chữ trên video để đổi vị trí.");
+            LinearLayout line = new LinearLayout(this);
+            cueText = new EditText(this);
+            line.addView(cueText, new LinearLayout.LayoutParams(0, -2, 1));
+            line.addView(button("✓", this::applyText));
+            textPanel.addView(line);
+            textPanel.addView(label("Cỡ chữ", 13));
             sizeBar = slider(100, Math.round((subtitle.size - .025f) / .1f * 100), value -> {
                 subtitle.size = .025f + value / 1000f;
                 subtitle.invalidate();
@@ -389,7 +411,6 @@ public class MainActivity extends Activity {
                 subtitle.invalidate();
                 write(new File(dir, "style"), subtitle.save());
             }), spaced(-1, 0));
-            textPanel.addView(button("Xong", this::closePanels), spaced(-1, 0));
             screen.addView(textPanel);
 
             blurPanel = panel("Kéo khung để di chuyển, kéo góc để đổi kích thước. Độ mờ:");
@@ -413,19 +434,8 @@ public class MainActivity extends Activity {
         screen.addView(bar);
 
         LinearLayout tools = new LinearLayout(this);
-        if (video != null) {
-            addAction(tools, "Tạo phụ đề", R.drawable.ic_scan, () -> showOcr(true));
-            addAction(tools, "Kiểu chữ", R.drawable.ic_text, this::openText);
-            addAction(tools, "Làm mờ", R.drawable.ic_blur, this::openBlur);
-            addAction(tools, "Phụ đề", R.drawable.ic_subtitle, () -> {
-                persist();
-                showOcr(false);
-                editor.setVisibility(editor.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-            });
-        }
-        addAction(tools, "Nhập SRT", R.drawable.ic_import, () -> startActivityForResult(
-                new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN_SRT));
-        addAction(tools, "Dịch", R.drawable.ic_translate, this::translate);
+        menuRow = new LinearLayout(this);
+        tools.addView(menuRow);
         stopButton = button("Dừng", () -> { if (!busy) return;
             stop = true;
             status.setText("Đang dừng…");
@@ -447,16 +457,261 @@ public class MainActivity extends Activity {
         page.removeAllViews();
         page.addView(screen);
         refreshCues();
+        showMenu("main");
         if (video != null) ui.post(tick);
     }
 
-    private void addAction(LinearLayout bar, String text, int icon, Runnable action) {
-        Button b = button(text, () -> { if (!busy) action.run(); });
+    // ---------- Thanh công cụ ----------
+
+    private void showMenu(String name) {
+        menu = name;
+        menuRow.removeAllViews();
+        boolean film = video != null;
+        Runnable all = () -> translate(-1);
+        if (!name.equals("main")) {
+            Button b = button("‹", () -> select(Timeline.NONE, 0));
+            b.setTextSize(26);
+            menuRow.addView(b, new LinearLayout.LayoutParams(dp(44), dp(76)));
+        }
+        switch (name) {
+            case "main":
+                item("Tạo Phụ Đề", R.drawable.ic_scan, film ? () -> showOcr(true) : null, 1);
+                item("Phụ Đề", R.drawable.ic_subtitle, () -> { closePanels(); showMenu("sub"); }, 1);
+                item("Âm Thanh", R.drawable.ic_music, () -> { closePanels(); showMenu("sound"); }, 1);
+                item("Tiêu đề", R.drawable.ic_title, null, 2);
+                item("Làm mờ", R.drawable.ic_blur, film ? this::openBlur : null, 2);
+                break;
+            case "sub":
+                item("Thêm Phụ Đề", R.drawable.ic_text, film ? this::addCue : null, 1);
+                item("Thêm Chú Thích", R.drawable.ic_note, null, 2);
+                item("Trích Xuất Văn Bản", R.drawable.ic_extract, this::export, 1);
+                item("Dịch", R.drawable.ic_translate, all, 1);
+                item("Thay Thế", R.drawable.ic_replace, this::replaceAll, 1);
+                item("Thêm SRT", R.drawable.ic_import, () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN_SRT), 1);
+                break;
+            case "sound":
+                item("Chuyển Văn Bản Thành Giọng Nói", R.drawable.ic_voice, null, 3);
+                item("Thêm Audio Nền", R.drawable.ic_music, null, 3);
+                break;
+            case "text":
+                item("Chọn Nhiều", R.drawable.ic_multi, null, 2);
+                item("Sửa", R.drawable.ic_edit, this::openText, 1);
+                item("Tách", R.drawable.ic_split, this::split, 1);
+                item("Trích Xuất Văn Bản", R.drawable.ic_extract, this::export, 1);
+                item("Xóa", R.drawable.ic_delete, this::deleteCue, 1);
+                item("Dịch", R.drawable.ic_translate, () -> translate(selected), 1);
+                item("Chuyển Văn Bản Thành Giọng Nói", R.drawable.ic_voice, null, 3);
+                item("Thay Thế", R.drawable.ic_replace, this::replaceAll, 1);
+                break;
+            case "video":
+                item("Âm lượng", R.drawable.ic_volume, this::openVolume, 1);
+                item("Tốc độ", R.drawable.ic_speed, null, 3);
+                item("Thêm âm thanh video", R.drawable.ic_music, null, 3);
+                item("Tách âm thanh", R.drawable.ic_voice, null, 3);
+                item("Tạo ảnh bìa", R.drawable.ic_image, this::saveCover, 1);
+                break;
+            default:  // audio
+                item("Chọn Nhiều", R.drawable.ic_multi, null, 3);
+                item("Âm Lượng", R.drawable.ic_volume, this::openVolume, 1);
+                item("Xóa", R.drawable.ic_delete, () -> {
+                    write(new File(project, "volume"), "0");
+                    applyVolume();
+                    toast("Đã tắt tiếng video. Chỉnh Âm Lượng để bật lại");
+                }, 1);
+        }
+    }
+
+    /** action null = chưa làm: để mờ và báo sẽ có ở đợt nào. */
+    private void item(String text, int icon, Runnable action, int stage) {
+        Button b = button(text, () -> {
+            if (busy) return;
+            if (action != null) action.run();
+            else toast(video == null && stage == 1 ? "Cần dự án có video" : "Chưa làm xong, sẽ có ở đợt " + stage);
+        });
         style(b, Color.TRANSPARENT, TEXT);
-        b.setTextSize(12);
+        b.setTextSize(11);
+        b.setGravity(Gravity.CENTER_HORIZONTAL);
+        b.setPadding(dp(2), dp(8), dp(2), 0);
         b.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
         b.setCompoundDrawablePadding(dp(4));
-        bar.addView(b, new LinearLayout.LayoutParams(dp(84), dp(76)));
+        if (action == null) b.setAlpha(.4f);
+        menuRow.addView(b, new LinearLayout.LayoutParams(dp(80), dp(84)));
+    }
+
+    private Button control(int icon, Runnable action) {
+        Button b = button("", () -> { if (!busy) action.run(); });
+        style(b, Color.TRANSPARENT, TEXT);
+        b.setCompoundDrawablesWithIntrinsicBounds(icon, 0, 0, 0);
+        return b;
+    }
+
+    private void select(int to, int index) {
+        if (busy) return;
+        track = to;
+        selected = index;
+        closePanels();
+        if (editor != null && video != null) editor.setVisibility(View.GONE);
+        showMenu(to == Timeline.TEXT ? "text" : to == Timeline.VIDEO ? "video" : to == Timeline.AUDIO ? "audio" : "main");
+    }
+
+    private boolean textSelected() {
+        return track == Timeline.TEXT && selected < times.size();
+    }
+
+    // ---------- Sửa câu ----------
+
+    private void addCue() {
+        closePanels();
+        video.pause();
+        persist();
+        // SRT đang lỗi thì không ghi đè lên chữ người dùng đã gõ
+        if (!editor.getText().toString().trim().isEmpty() && checked() == null) return;
+        int i = Cues.add(times, texts, video.getCurrentPosition(), video.getDuration(), "Chữ mới");
+        if (i < 0) { toast("Chỗ này đã có câu. Tua tới chỗ trống"); return; }
+        writeCues();
+        select(Timeline.TEXT, i);
+        openText();
+    }
+
+    private void split() {
+        persist();
+        long at = video.getCurrentPosition();
+        int i = textSelected() ? selected : -1;
+        for (int j = 0; i < 0 && j < times.size(); j++)
+            if (at >= times.get(j)[0] && at < times.get(j)[1]) i = j;
+        if (i < 0 || !Cues.split(times, texts, i, at)) { toast("Đưa vạch trắng vào giữa câu muốn tách"); return; }
+        writeCues();
+    }
+
+    private void deleteCue() {
+        if (!textSelected()) return;
+        times.remove(selected);
+        texts.remove(selected);
+        writeCues();
+        select(Timeline.NONE, 0);
+    }
+
+    private void changeCue(int index, long start, long end) {
+        if (busy || index >= times.size()) return;
+        times.set(index, new long[] {start, end});
+        writeCues();
+    }
+
+    private void openText() {
+        if (!textSelected()) return;
+        closePanels();
+        video.pause();
+        seek((int) times.get(selected)[0]);
+        cueText.setText(texts.get(selected));
+        subtitle.editing = true;
+        subtitle.invalidate();
+        textPanel.setVisibility(View.VISIBLE);
+    }
+
+    private void applyText() {
+        String value = cueText.getText().toString().replaceAll("\\s+", " ").trim();
+        if (textSelected() && !value.isEmpty()) {
+            texts.set(selected, value);
+            writeCues();
+        }
+        closePanels();
+    }
+
+    private void replaceAll() {
+        persist();
+        LinearLayout form = column();
+        EditText find = new EditText(this), with = new EditText(this);
+        find.setHint("Tìm");
+        with.setHint("Thay bằng");
+        form.addView(find);
+        form.addView(with);
+        new AlertDialog.Builder(this).setTitle("Thay thế trong tất cả các câu").setView(form)
+                .setPositiveButton("Thay", (d, w) -> {
+                    String from = find.getText().toString();
+                    if (from.isEmpty()) return;
+                    int count = 0;
+                    for (int i = 0; i < texts.size(); i++) {
+                        String changed = texts.get(i).replace(from, with.getText().toString()).trim();
+                        if (changed.equals(texts.get(i)) || changed.isEmpty()) continue;
+                        texts.set(i, changed);
+                        count++;
+                    }
+                    if (count > 0) writeCues();
+                    toast("Đã thay trong " + count + " câu");
+                })
+                .setNegativeButton("Huỷ", null).show();
+    }
+
+    /** Ghi phụ đề mới, nhớ bản cũ để hoàn tác. */
+    private void setSrt(String srt) {
+        String old = editor.getText().toString();
+        if (!old.equals(srt)) {
+            undo.push(old);
+            redo.clear();
+            if (undo.size() > 50) undo.removeLast();
+        }
+        editor.setText(srt);
+        persist();
+    }
+
+    private void step(ArrayDeque<String> from, ArrayDeque<String> to) {
+        if (from.isEmpty()) return;
+        to.push(editor.getText().toString());
+        editor.setText(from.pop());
+        persist();
+        select(Timeline.NONE, 0);
+    }
+
+    // ---------- Âm lượng, ảnh bìa ----------
+
+    private float volume() {
+        String saved = project == null ? "" : read(new File(project, "volume"));
+        return saved.isEmpty() ? 1 : Integer.parseInt(saved.trim()) / 100f;
+    }
+
+    private void applyVolume() {
+        if (player != null) player.setVolume(volume(), volume());
+    }
+
+    private void openVolume() {
+        File dir = project;
+        SeekBar s = slider(100, Math.round(volume() * 100), value -> {
+            write(new File(dir, "volume"), String.valueOf(value));
+            applyVolume();
+        });
+        new AlertDialog.Builder(this).setTitle("Âm lượng video").setView(numbered(s))
+                .setPositiveButton("Xong", null).show();
+    }
+
+    private void saveCover() {
+        if (busy || video == null) return;
+        video.pause();
+        pending = String.valueOf(video.getCurrentPosition());
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/jpeg").putExtra(Intent.EXTRA_TITLE, "ksub-anh-bia.jpg"), SAVE_COVER);
+    }
+
+    private void writeCover(Uri target) {
+        if (project == null) { discard(target); return; }
+        Uri source = Uri.parse(read(new File(project, "video")));
+        long at = Long.parseLong(pending);
+        new Thread(() -> {
+            String message = "Đã lưu ảnh bìa";
+            MediaMetadataRetriever frames = new MediaMetadataRetriever();
+            try (OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
+                frames.setDataSource(this, source);
+                frames.getFrameAtTime(at * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
+                        .compress(Bitmap.CompressFormat.JPEG, 92, out);
+            } catch (Exception e) {
+                discard(target);
+                message = "Lỗi lưu ảnh bìa: " + e.getMessage();
+            } finally {
+                try { frames.release(); } catch (Exception ignored) { }
+            }
+            String shown = message;
+            ui.post(() -> toast(shown));
+        }).start();
     }
 
     private void showOcr(boolean on) {
@@ -478,15 +733,6 @@ public class MainActivity extends Activity {
         blurBox.handles = false;
         blurBox.preview(null);
         blurBox.setVisibility(blurOn ? View.VISIBLE : View.GONE);
-    }
-
-    private void openText() {
-        closePanels();
-        video.pause();
-        editor.setVisibility(View.GONE);
-        subtitle.editing = true;
-        subtitle.invalidate();
-        textPanel.setVisibility(View.VISIBLE);
     }
 
     private void openBlur() {
@@ -593,33 +839,6 @@ public class MainActivity extends Activity {
         player.seekTo(ms, MediaPlayer.SEEK_CLOSEST);
     }
 
-    private void editCue(int index) {
-        if (busy || index >= texts.size()) return;
-        video.pause();
-        EditText input = new EditText(this);
-        input.setText(texts.get(index));
-        new AlertDialog.Builder(this).setTitle("Sửa câu").setView(input)
-                .setPositiveButton("Lưu", (d, w) -> {
-                    String value = input.getText().toString().replaceAll("\\s+", " ").trim();
-                    if (value.isEmpty()) return;
-                    texts.set(index, value);
-                    writeCues();
-                })
-                .setNeutralButton("Xoá câu", (d, w) -> {
-                    texts.remove(index);
-                    times.remove(index);
-                    writeCues();
-                })
-                .setNegativeButton("Huỷ", null).show();
-    }
-
-    private void moveCue(int index, long start) {
-        if (busy || index >= times.size()) return;
-        long[] old = times.get(index);
-        times.set(index, new long[] {start, start + old[1] - old[0]});
-        writeCues();
-    }
-
     /** Ghi lại SRT từ danh sách câu sau khi sửa trên timeline. */
     private void writeCues() {
         if (editor == null) return;
@@ -627,8 +846,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < times.size(); i++)
             srt.append(i + 1).append('\n').append(stamp(times.get(i)[0])).append(" --> ")
                     .append(stamp(times.get(i)[1])).append('\n').append(texts.get(i)).append("\n\n");
-        editor.setText(srt);
-        persist();
+        setSrt(srt.toString());
     }
 
     private static String stamp(long ms) {
@@ -702,9 +920,9 @@ public class MainActivity extends Activity {
                     File current = new File(dir, "sub.srt");
                     if (current.exists()) write(new File(dir, "truoc-ocr.srt"), read(current));
                     new File(dir, "goc.srt").delete();
-                    write(current, srt);
-                    endJob("Quét xong. Bấm Dịch Gemini");
-                    if (editor != null && dir.equals(project)) { editor.setText(srt); refreshCues(); }
+                    if (!dir.equals(project)) write(current, srt);
+                    endJob("Quét xong. Vào Phụ Đề rồi bấm Dịch");
+                    if (editor != null && dir.equals(project)) setSrt(srt);
                 });
             } catch (Exception e) {
                 ui.post(() -> endJob("Lỗi: " + e.getMessage()));
@@ -731,10 +949,6 @@ public class MainActivity extends Activity {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         part.compress(Bitmap.CompressFormat.JPEG, 85, out);
         return out.toByteArray();
-    }
-
-    private static String time(long ms) {
-        return String.format(Locale.ROOT, "%02d:%02d", ms / 60000, ms / 1000 % 60);
     }
 
     private int dp(int value) {
@@ -788,7 +1002,7 @@ public class MainActivity extends Activity {
             begin("Đang xuất video 0%");
             float[] style = {subtitle.cx, subtitle.cy, subtitle.size};
             exporting = Burner.start(this, source, rendering().getPath(), w, h, times, texts,
-                    style, blurOn ? blurArea() : null, error -> exportDone(error, target));
+                    style, blurOn ? blurArea() : null, volume(), error -> exportDone(error, target));
             exportTarget = target;
             ui.post(exportTick);
         } catch (Exception e) {
@@ -852,6 +1066,10 @@ public class MainActivity extends Activity {
         textPanel = null;
         editor = null;
         project = null;
+        menu = "main";
+        track = Timeline.NONE;
+        undo.clear();
+        redo.clear();
     }
 
     private void persist() {
@@ -888,7 +1106,8 @@ public class MainActivity extends Activity {
                 + Long.parseLong(p[2]) * 1000 + Long.parseLong(p[3]);
     }
 
-    private void translate() {
+    /** only >= 0 thì chỉ dịch câu đó. */
+    private void translate(int only) {
         SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
         String key = prefs.getString("key", ""), model = prefs.getString("model", Gemini.DEFAULT_MODEL);
         if (key.isEmpty()) { toast("Chưa có Gemini API Key (tab Hệ thống)"); return; }
@@ -898,6 +1117,7 @@ public class MainActivity extends Activity {
         List<Integer> index = new ArrayList<>();
         List<String> source = new ArrayList<>();
         for (int i = 0; i < blocks.length; i++) {
+            if (only >= 0 && i != only) continue;
             String text = blocks[i].split("\n", 3)[2];
             if (text.codePoints().anyMatch(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN)) {
                 index.add(i);
@@ -923,10 +1143,10 @@ public class MainActivity extends Activity {
                 }
                 String out = String.join("\n\n", blocks) + "\n\n";
                 ui.post(() -> {
-                    write(target, out);
                     endJob("Dịch xong");
                     // Activity có thể đã được tạo lại trong lúc dịch
-                    if (editor != null && target.getParentFile().equals(project)) { editor.setText(out); refreshCues(); }
+                    if (editor != null && target.getParentFile().equals(project)) setSrt(out);
+                    else write(target, out);
                 });
             } catch (Exception e) {
                 ui.post(() -> endJob("Lỗi: " + e.getMessage()));
@@ -961,9 +1181,10 @@ public class MainActivity extends Activity {
                 openProject(newProject(displayName(uri), uri));
             } else if (request == OPEN_SRT && editor != null) {
                 try (InputStream in = getContentResolver().openInputStream(uri)) {
-                    editor.setText(new String(readAll(in, 1_000_000), StandardCharsets.UTF_8));
+                    setSrt(new String(readAll(in, 1_000_000), StandardCharsets.UTF_8));
                 }
-                persist();
+            } else if (request == SAVE_COVER) {
+                writeCover(uri);
             } else if (request == SAVE_VIDEO) {
                 exportVideo(uri);
             } else if (request == SAVE_SRT) {

@@ -1,0 +1,50 @@
+package vn.ksub.editor;
+
+import java.util.Arrays;
+import java.util.List;
+
+/** Sửa danh sách câu (times: {bắt đầu, kết thúc} ms, xếp theo thời gian). Java thuần để kiểm thử được. */
+final class Cues {
+    static final long MIN = 200;
+
+    /** Thêm câu dài tối đa 2 giây tại mốc at; trả về vị trí, hoặc -1 nếu không còn chỗ. */
+    static int add(List<long[]> times, List<String> texts, long at, long duration, String text) {
+        int i = 0;
+        while (i < times.size() && times.get(i)[0] <= at) i++;
+        if (i > 0 && times.get(i - 1)[1] > at) return -1;
+        long end = Math.min(at + 2000, i < times.size() ? times.get(i)[0] : duration);
+        if (end - at < MIN) return -1;
+        times.add(i, new long[] {at, end});
+        texts.add(i, text);
+        return i;
+    }
+
+    /** Tách câu i tại mốc at, chia chữ theo tỉ lệ thời gian. */
+    static boolean split(List<long[]> times, List<String> texts, int i, long at) {
+        long start = times.get(i)[0], end = times.get(i)[1];
+        if (at - start < MIN || end - at < MIN) return false;
+        String[] words = texts.get(i).split(" ");
+        String first = texts.get(i), second = first;
+        if (words.length > 1) {
+            int cut = (int) Math.max(1, Math.min(words.length - 1, Math.round((double) words.length * (at - start) / (end - start))));
+            first = String.join(" ", Arrays.copyOfRange(words, 0, cut));
+            second = String.join(" ", Arrays.copyOfRange(words, cut, words.length));
+        }
+        times.set(i, new long[] {start, at});
+        times.add(i + 1, new long[] {at, end});
+        texts.set(i, first);
+        texts.add(i + 1, second);
+        return true;
+    }
+
+    /** Khoảng mới của câu i khi kéo: mode 1 dời cả câu, 2 kéo đầu, 3 kéo đuôi; không đè câu bên cạnh. */
+    static long[] drag(List<long[]> times, int i, int mode, long delta, long duration) {
+        long start = times.get(i)[0], end = times.get(i)[1];
+        long low = i > 0 ? times.get(i - 1)[1] : 0;
+        long high = i + 1 < times.size() ? times.get(i + 1)[0] : duration;
+        if (mode == 1) delta = Math.max(Math.min(0, low - start), Math.min(Math.max(0, high - end), delta));
+        if (mode == 2) return new long[] {Math.max(Math.min(start, low), Math.min(end - MIN, start + delta)), end};
+        if (mode == 3) return new long[] {start, Math.min(Math.max(end, high), Math.max(start + MIN, end + delta))};
+        return new long[] {start + delta, end + delta};
+    }
+}

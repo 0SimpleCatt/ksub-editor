@@ -1,98 +1,100 @@
 package vn.ksub.editor;
 
 import android.content.Context;
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
-import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.GestureDetector;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.widget.OverScroller;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.ShortBuffer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.Locale;
 
-/** Timeline 3 rãnh (video, chữ, âm thanh), đầu đọc ở giữa. Vuốt để tua, chạm câu để sửa, giữ rồi kéo để dời. */
+/** Timeline 3 rãnh, đầu đọc ở giữa. Vuốt để tua, chụm 2 ngón để thu/phóng, chạm để chọn clip. */
 final class Timeline extends View {
+    static final int NONE = 0, VIDEO = 1, TEXT = 2, AUDIO = 3;
+
     interface Listener {
         int position();
         boolean playing();
         void seek(int ms);
-        void edit(int index);
-        void move(int index, long newStart);
+        void select(int track, int index);
+        void change(int index, long start, long end);
+        void cover();
     }
 
-    private static final int PEAK_MS = 50, DP_PER_SECOND = 64;
+    private static final int PEAK_MS = 50;
+    private static final float RULER = 24, VIDEO_TOP = 30, VIDEO_BOTTOM = 86, TEXT_TOP = 92, TEXT_BOTTOM = 132,
+            AUDIO_TOP = 138, AUDIO_BOTTOM = 178;  // đơn vị dp
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint label = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final float density;
-    private final int accent;
     private final Listener listener;
     private final OverScroller scroller;
     private final GestureDetector gestures;
+    private final ScaleGestureDetector pinch;
 
     private List<long[]> cues = new ArrayList<>();
     private List<String> texts = new ArrayList<>();
     private long duration;
+    private int track, selected;
+    private float zoom = 64;             // dp mỗi giây
     private float shown;                 // vị trí đang vẽ (ms)
     private int lastPlayer = -1;
     private long lastPlayerAt;
-    private boolean scrubbing, flinging;
-    private int dragged = -1;
-    private long dragStart, dragOrigin;
+    private boolean scrubbing, flinging, pinched;
+    private int mode, dragged;           // mode: 0 không kéo, 1 dời, 2 kéo đầu, 3 kéo đuôi
+    private long[] range;
     private float dragX;
 
-    private final Map<Integer, Bitmap> thumbs = new HashMap<>();
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final MediaMetadataRetriever frames = new MediaMetadataRetriever();
     private volatile float[] peaks = new float[0];
     private volatile boolean released;
 
-    Timeline(Context context, Uri video, int accent, Listener listener) {
+    Timeline(Context context, Uri video, Listener listener) {
         super(context);
-        this.accent = accent;
         this.listener = listener;
         density = context.getResources().getDisplayMetrics().density;
         label.setTextSize(13 * density);
+        label.setColor(0xFFFFFFFF);
         scroller = new OverScroller(context);
         gestures = new GestureDetector(context, new Gestures());
-        worker.execute(() -> {
-            try { frames.setDataSource(context, video); } catch (Exception ignored) { }
+        pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override
+            public boolean onScale(ScaleGestureDetector d) {
+                zoom = Math.max(6, Math.min(200, zoom * d.getScaleFactor()));
+                invalidate();
+                return true;
+            }
         });
         new Thread(() -> readPeaks(context, video)).start();
     }
 
-    void show(List<long[]> cues, List<String> texts, long duration) {
+    void show(List<long[]> cues, List<String> texts, long duration, int track, int selected) {
         this.cues = cues;
         this.texts = texts;
         this.duration = Math.max(duration, 0);
+        this.track = track;
+        this.selected = selected;
         invalidate();
     }
 
-    void release() {
-        released = true;
-        worker.execute(() -> {
-            try { frames.release(); } catch (Exception ignored) { }
-        });
-        worker.shutdown();
-    }
+    void release() { released = true; }
 
-    private float perMs() { return DP_PER_SECOND * density / 1000; }
+    private float perMs() { return zoom * density / 1000; }
 
     private float x(float ms) { return getWidth() / 2f + (ms - shown) * perMs(); }
 
@@ -103,7 +105,7 @@ final class Timeline extends View {
             else flinging = false;
             return;
         }
-        if (scrubbing || dragged >= 0) return;
+        if (scrubbing || mode != 0) return;
         int now = listener.position();
         long clock = SystemClock.uptimeMillis();
         if (now != lastPlayer) { lastPlayer = now; lastPlayerAt = clock; }
@@ -118,88 +120,86 @@ final class Timeline extends View {
         listener.seek((int) shown);
     }
 
+    private RectF row(float left, float top, float right, float bottom) {
+        return new RectF(left, top * density, right, bottom * density);
+    }
+
+    private static String clock(long seconds) {
+        return String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60);
+    }
+
+    private void frame(Canvas canvas, RectF area) {
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(3 * density);
+        paint.setColor(0xFFFFFFFF);
+        canvas.drawRoundRect(area, 4 * density, 4 * density, paint);
+        paint.setStyle(Paint.Style.FILL);
+    }
+
+    private void box(Canvas canvas, RectF area, int color) {
+        paint.setColor(color);
+        canvas.drawRoundRect(area, 4 * density, 4 * density, paint);
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         follow();
-        float w = getWidth(), ruler = 20 * density;
-        float videoTop = ruler, videoBottom = videoTop + 56 * density;
-        float textTop = videoBottom + 6 * density, textBottom = textTop + 40 * density;
-        float audioTop = textBottom + 6 * density, audioBottom = audioTop + 40 * density;
+        float w = getWidth(), d = density;
 
+        int[] steps = {1, 2, 5, 10, 15, 30, 60};
+        int step = steps[steps.length - 1];
+        for (int s : steps) if (s * zoom >= 56) { step = s; break; }
         paint.setColor(0xFF9AA0AD);
-        paint.setTextSize(11 * density);
-        long first = Math.max(0, (long) (shown - w / 2 / perMs()) / 1000);
-        for (long s = first; s * 1000 <= duration && x(s * 1000) < w; s++)
-            canvas.drawText(String.format(java.util.Locale.ROOT, "%02d:%02d", s / 60, s % 60), x(s * 1000), 13 * density, paint);
+        paint.setTextSize(11 * d);
+        long first = Math.max(0, (long) (shown - w / 2 / perMs()) / 1000 / step * step);
+        for (long s = first; s * 1000 <= duration && x(s * 1000) < w; s += step)
+            canvas.drawText(s % 60 == 0 || s == 0 ? clock(s) : s % 60 + "s", x(s * 1000), 14 * d, paint);
 
-        drawFrames(canvas, videoTop, videoBottom);
+        RectF video = row(x(0), VIDEO_TOP, x(duration), VIDEO_BOTTOM);
+        box(canvas, video, 0xFF00E5FF);
+        if (track == VIDEO) frame(canvas, video);
+        RectF cover = row(x(0) - 60 * d, VIDEO_TOP, x(0) - 8 * d, VIDEO_BOTTOM);
+        box(canvas, cover, 0xFF2A2D36);
+        paint.setColor(0xFFFFFFFF);
+        canvas.drawText("Ảnh bìa", cover.left + 4 * d, cover.centerY() + 4 * d, paint);
 
-        paint.setColor(0xFF22242C);
-        canvas.drawRect(x(0), textTop, x(duration), textBottom, paint);
-        label.setColor(0xFFFFFFFF);
+        box(canvas, row(x(0), TEXT_TOP, x(duration), TEXT_BOTTOM), 0xFF353535);
         for (int i = 0; i < cues.size(); i++) {
-            long start = i == dragged ? dragStart : cues.get(i)[0];
-            long end = start + cues.get(i)[1] - cues.get(i)[0];
-            float left = x(start) + density, right = x(end) - density;
-            if (right < 0 || left > w) continue;
-            paint.setColor(i == dragged ? 0xFFFFB03A : accent);
-            canvas.drawRoundRect(new RectF(left, textTop, right, textBottom), 6 * density, 6 * density, paint);
-            CharSequence text = TextUtils.ellipsize(texts.get(i), label, Math.max(0, right - left - 10 * density), TextUtils.TruncateAt.END);
-            canvas.drawText(text, 0, text.length(), left + 5 * density, textTop + 25 * density, label);
+            long[] cue = mode != 0 && i == dragged ? range : cues.get(i);
+            float left = x(cue[0]) + d / 2, right = x(cue[1]) - d / 2;
+            if (right < -20 * d || left > w + 20 * d) continue;
+            RectF clip = row(left, TEXT_TOP, right, TEXT_BOTTOM);
+            box(canvas, clip, 0xFFFF9800);
+            CharSequence text = TextUtils.ellipsize(texts.get(i), label, Math.max(0, right - left - 10 * d), TextUtils.TruncateAt.END);
+            canvas.drawText(text, 0, text.length(), left + 5 * d, (TEXT_TOP + 25) * d, label);
+            if (track == TEXT && i == selected) {
+                box(canvas, row(left - 14 * d, TEXT_TOP, left, TEXT_BOTTOM), 0xFFFFFFFF);
+                box(canvas, row(right, TEXT_TOP, right + 14 * d, TEXT_BOTTOM), 0xFFFFFFFF);
+                frame(canvas, clip);
+            }
         }
 
-        paint.setColor(0xFF17313A);
-        canvas.drawRect(x(0), audioTop, x(duration), audioBottom, paint);
-        paint.setColor(0xFF4FD1C5);
+        RectF audio = row(x(0), AUDIO_TOP, x(duration), AUDIO_BOTTOM);
+        box(canvas, audio, 0xFF00E5FF);
+        paint.setColor(0xFF00808F);
         float[] wave = peaks;
-        float middle = (audioTop + audioBottom) / 2, half = (audioBottom - audioTop) / 2, step = 3 * density;
-        for (float px = Math.max(0, x(0)); px < Math.min(w, x(duration)); px += step) {
+        float middle = audio.centerY(), half = audio.height() / 2, gap = 3 * d;
+        for (float px = Math.max(0, x(0)); px < Math.min(w, x(duration)); px += gap) {
             int i = (int) ((shown + (px - w / 2) / perMs()) / PEAK_MS);
             if (i < 0 || i >= wave.length) continue;
-            float h = Math.max(density, wave[i] * half);
-            canvas.drawRect(px, middle - h, px + 2 * density, middle + h, paint);
+            float h = Math.max(d, wave[i] * half);
+            canvas.drawRect(px, middle - h, px + 2 * d, middle + h, paint);
         }
+        if (track == AUDIO) frame(canvas, audio);
 
         paint.setColor(0xFFFFFFFF);
-        canvas.drawRect(w / 2 - density, 0, w / 2 + density, getHeight(), paint);
+        canvas.drawRect(w / 2 - d / 2, 0, w / 2 + d / 2, getHeight(), paint);
+        paint.setColor(0xFF0F1014);
+        canvas.drawRect(0, 0, 92 * d, RULER * d, paint);
+        paint.setColor(0xFFFFFFFF);
+        paint.setTextSize(12 * d);
+        canvas.drawText(clock((long) shown / 1000) + " / " + clock(duration / 1000), 8 * d, 15 * d, paint);
         if (listener.playing() || flinging) postInvalidateOnAnimation();
-    }
-
-    private void drawFrames(Canvas canvas, float top, float bottom) {
-        float tile = (bottom - top) * 16 / 9;
-        long tileMs = Math.max(1, (long) (tile / perMs()));
-        int first = (int) Math.max(0, (shown - getWidth() / 2f / perMs()) / tileMs);
-        for (int i = first; i * tileMs < duration && x(i * tileMs) < getWidth(); i++) {
-            RectF area = new RectF(x(i * tileMs), top, Math.min(x(duration), x((i + 1) * tileMs)), bottom);
-            Bitmap image = thumbs.get(i);
-            if (image != null) {
-                canvas.drawBitmap(image, null, area, paint);
-                continue;
-            }
-            paint.setColor(0xFF2A2D36);
-            canvas.drawRect(area, paint);
-            if (!thumbs.containsKey(i) && !released) load(i, i * tileMs, (int) tile, (int) (bottom - top));
-        }
-    }
-
-    private void load(int index, long ms, int width, int height) {
-        thumbs.put(index, null);  // đánh dấu đang tải
-        worker.execute(() -> {
-            // bỏ qua khung đã cuộn quá xa để khung đang xem được tải trước
-            if (released || Math.abs(ms - shown) > 15000) {
-                post(() -> thumbs.remove(index));
-                return;
-            }
-            try {
-                Bitmap full = frames.getFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                if (full == null) return;
-                Bitmap small = Bitmap.createScaledBitmap(full, width, height, true);
-                post(() -> {
-                    thumbs.put(index, small);
-                    invalidate();
-                });
-            } catch (Exception ignored) { }
-        });
     }
 
     /** Giải mã âm thanh một lượt, lấy biên độ lớn nhất mỗi 50ms. */
@@ -258,13 +258,23 @@ final class Timeline extends View {
         }
     }
 
-    private int cueAt(float px, float py) {
-        float top = 82 * density;
-        if (py < top || py > top + 40 * density) return -1;
-        float ms = shown + (px - getWidth() / 2f) / perMs();
+    private float msAt(float px) { return shown + (px - getWidth() / 2f) / perMs(); }
+
+    private int cueAt(float px) {
+        float ms = msAt(px);
         for (int i = 0; i < cues.size(); i++)
             if (ms >= cues.get(i)[0] && ms < cues.get(i)[1]) return i;
         return -1;
+    }
+
+    private static boolean between(float v, float low, float high) { return v >= low && v <= high; }
+
+    private void grab(int index, int how, float px) {
+        dragged = index;
+        mode = how;
+        range = cues.get(index).clone();
+        dragX = px;
+        invalidate();
     }
 
     private final class Gestures extends GestureDetector.SimpleOnGestureListener {
@@ -273,11 +283,18 @@ final class Timeline extends View {
             scroller.forceFinished(true);
             flinging = false;
             scrubbing = true;
+            // tay nắm hai đầu của câu đang chọn
+            if (track == TEXT && selected < cues.size() && between(e.getY(), TEXT_TOP * density, TEXT_BOTTOM * density)) {
+                float left = x(cues.get(selected)[0]), right = x(cues.get(selected)[1]);
+                if (between(e.getX(), left - 28 * density, left + 6 * density)) grab(selected, 2, e.getX());
+                else if (between(e.getX(), right - 6 * density, right + 28 * density)) grab(selected, 3, e.getX());
+            }
             return true;
         }
 
         @Override
         public boolean onScroll(MotionEvent from, MotionEvent to, float dx, float dy) {
+            if (mode != 0 || pinched) return true;
             scrubTo(shown + dx / perMs());
             invalidate();
             return true;
@@ -285,6 +302,7 @@ final class Timeline extends View {
 
         @Override
         public boolean onFling(MotionEvent from, MotionEvent to, float vx, float vy) {
+            if (mode != 0 || pinched) return true;
             flinging = true;
             scroller.fling((int) (shown * perMs()), 0, (int) -vx, 0, 0, (int) (duration * perMs()), 0, 0);
             postInvalidateOnAnimation();
@@ -293,41 +311,55 @@ final class Timeline extends View {
 
         @Override
         public boolean onSingleTapUp(MotionEvent e) {
-            int i = cueAt(e.getX(), e.getY());
-            if (i >= 0) listener.edit(i);
+            float y = e.getY() / density, ms = msAt(e.getX());
+            boolean inside = ms >= 0 && ms <= duration;
+            if (between(y, VIDEO_TOP, VIDEO_BOTTOM) && between(e.getX(), x(0) - 60 * density, x(0) - 8 * density)) listener.cover();
+            else if (inside && between(y, VIDEO_TOP, VIDEO_BOTTOM)) listener.select(VIDEO, 0);
+            else if (between(y, TEXT_TOP, TEXT_BOTTOM) && cueAt(e.getX()) >= 0) listener.select(TEXT, cueAt(e.getX()));
+            else if (inside && between(y, AUDIO_TOP, AUDIO_BOTTOM)) listener.select(AUDIO, 0);
+            else listener.select(NONE, 0);
             return true;
         }
 
         @Override
         public void onLongPress(MotionEvent e) {
-            int i = cueAt(e.getX(), e.getY());
-            if (i < 0) return;
-            dragged = i;
-            dragStart = dragOrigin = cues.get(i)[0];
-            dragX = e.getX();
-            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-            invalidate();
+            int i = between(e.getY() / density, TEXT_TOP, TEXT_BOTTOM) ? cueAt(e.getX()) : -1;
+            if (i < 0 || mode != 0 || pinched) return;
+            listener.select(TEXT, i);
+            grab(i, 1, e.getX());
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         }
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         getParent().requestDisallowInterceptTouchEvent(true);
-        gestures.onTouchEvent(e);
-        boolean done = e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL;
-        if (dragged >= 0) {
-            long length = cues.get(dragged)[1] - cues.get(dragged)[0];
-            long low = dragged > 0 ? cues.get(dragged - 1)[1] : 0;
-            long high = (dragged + 1 < cues.size() ? cues.get(dragged + 1)[0] : duration) - length;
-            dragStart = Math.max(low, Math.min(Math.max(low, high), dragOrigin + (long) ((e.getX() - dragX) / perMs())));
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) pinched = false;
+        pinch.onTouchEvent(e);
+        if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            // chuyển sang chụm: bỏ thao tác một ngón đang dở
+            pinched = true;
+            mode = 0;
+            MotionEvent cancel = MotionEvent.obtain(e);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            gestures.onTouchEvent(cancel);
+            cancel.recycle();
+        }
+        if (!pinched) gestures.onTouchEvent(e);
+        boolean done = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+        if (mode != 0 && dragged < cues.size()) {
+            range = Cues.drag(cues, dragged, mode, (long) ((e.getX() - dragX) / perMs()), duration);
             if (done) {
-                int index = dragged;
-                dragged = -1;
-                if (e.getAction() == MotionEvent.ACTION_UP && dragStart != dragOrigin) listener.move(index, dragStart);
+                long[] old = cues.get(dragged);
+                mode = 0;
+                if (action == MotionEvent.ACTION_UP && (range[0] != old[0] || range[1] != old[1]))
+                    listener.change(dragged, range[0], range[1]);
             }
             invalidate();
         }
         if (done) {
+            mode = 0;
             scrubbing = false;
             lastPlayer = -1;
         }
