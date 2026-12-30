@@ -38,8 +38,8 @@ final class Timeline extends View {
     }
 
     private static final int PEAK_MS = 50;
-    private static final float RULER = 24, VIDEO_TOP = 30, VIDEO_BOTTOM = 86, TEXT_TOP = 92, TEXT_BOTTOM = 132,
-            AUDIO_TOP = 138, AUDIO_BOTTOM = 178;  // đơn vị dp
+    private static final float RULER = 24, VIDEO_TOP = 30, VIDEO_BOTTOM = 100, TEXT_TOP = 108, TEXT_BOTTOM = 158,
+            AUDIO_TOP = 166, AUDIO_BOTTOM = 216;  // đơn vị dp
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint label = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final float density;
@@ -61,10 +61,11 @@ final class Timeline extends View {
     private long[] range;
     private float dragX;
 
+    private final boolean voiced;  // chỉ hiện rãnh audio khi đã có thuyết minh
     private volatile float[] peaks = new float[0];
     private volatile boolean released;
 
-    Timeline(Context context, Uri video, Listener listener) {
+    Timeline(Context context, Uri voice, Listener listener) {
         super(context);
         this.listener = listener;
         density = context.getResources().getDisplayMetrics().density;
@@ -80,7 +81,8 @@ final class Timeline extends View {
                 return true;
             }
         });
-        new Thread(() -> readPeaks(context, video)).start();
+        voiced = voice != null;
+        if (voiced) new Thread(() -> readPeaks(context, voice)).start();
     }
 
     void show(List<long[]> cues, List<String> texts, long duration, int track, int selected) {
@@ -171,7 +173,7 @@ final class Timeline extends View {
             RectF clip = row(left, TEXT_TOP, right, TEXT_BOTTOM);
             box(canvas, clip, 0xFFFF9800);
             CharSequence text = TextUtils.ellipsize(texts.get(i), label, Math.max(0, right - left - 10 * d), TextUtils.TruncateAt.END);
-            canvas.drawText(text, 0, text.length(), left + 5 * d, (TEXT_TOP + 25) * d, label);
+            canvas.drawText(text, 0, text.length(), left + 5 * d, (TEXT_TOP + 30) * d, label);
             if (track == TEXT && i == selected) {
                 box(canvas, row(left - 14 * d, TEXT_TOP, left, TEXT_BOTTOM), 0xFFFFFFFF);
                 box(canvas, row(right, TEXT_TOP, right + 14 * d, TEXT_BOTTOM), 0xFFFFFFFF);
@@ -179,6 +181,20 @@ final class Timeline extends View {
             }
         }
 
+        if (voiced) drawVoice(canvas);
+
+        paint.setColor(0xFFFFFFFF);
+        canvas.drawRect(w / 2 - d / 2, 0, w / 2 + d / 2, getHeight(), paint);
+        paint.setColor(0xFF0F1014);
+        canvas.drawRect(0, 0, 92 * d, RULER * d, paint);
+        paint.setColor(0xFFFFFFFF);
+        paint.setTextSize(12 * d);
+        canvas.drawText(clock((long) shown / 1000) + " / " + clock(duration / 1000), 8 * d, 15 * d, paint);
+        if (listener.playing() || flinging) postInvalidateOnAnimation();
+    }
+
+    private void drawVoice(Canvas canvas) {
+        float w = getWidth(), d = density;
         RectF audio = row(x(0), AUDIO_TOP, x(duration), AUDIO_BOTTOM);
         box(canvas, audio, 0xFF00E5FF);
         paint.setColor(0xFF00808F);
@@ -191,15 +207,6 @@ final class Timeline extends View {
             canvas.drawRect(px, middle - h, px + 2 * d, middle + h, paint);
         }
         if (track == AUDIO) frame(canvas, audio);
-
-        paint.setColor(0xFFFFFFFF);
-        canvas.drawRect(w / 2 - d / 2, 0, w / 2 + d / 2, getHeight(), paint);
-        paint.setColor(0xFF0F1014);
-        canvas.drawRect(0, 0, 92 * d, RULER * d, paint);
-        paint.setColor(0xFFFFFFFF);
-        paint.setTextSize(12 * d);
-        canvas.drawText(clock((long) shown / 1000) + " / " + clock(duration / 1000), 8 * d, 15 * d, paint);
-        if (listener.playing() || flinging) postInvalidateOnAnimation();
     }
 
     /** Giải mã âm thanh một lượt, lấy biên độ lớn nhất mỗi 50ms. */
@@ -316,7 +323,7 @@ final class Timeline extends View {
             if (between(y, VIDEO_TOP, VIDEO_BOTTOM) && between(e.getX(), x(0) - 60 * density, x(0) - 8 * density)) listener.cover();
             else if (inside && between(y, VIDEO_TOP, VIDEO_BOTTOM)) listener.select(VIDEO, 0);
             else if (between(y, TEXT_TOP, TEXT_BOTTOM) && cueAt(e.getX()) >= 0) listener.select(TEXT, cueAt(e.getX()));
-            else if (inside && between(y, AUDIO_TOP, AUDIO_BOTTOM)) listener.select(AUDIO, 0);
+            else if (voiced && inside && between(y, AUDIO_TOP, AUDIO_BOTTOM)) listener.select(AUDIO, 0);
             else listener.select(NONE, 0);
             return true;
         }

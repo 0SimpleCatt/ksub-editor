@@ -30,7 +30,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -354,7 +356,8 @@ public class MainActivity extends Activity {
                 editor.setVisibility(open ? View.VISIBLE : View.GONE);
             }));
             screen.addView(controls);
-            timeline = new Timeline(this, Uri.parse(uri), new Timeline.Listener() {
+            File voice = new File(dir, "voice.wav");
+            timeline = new Timeline(this, voice.exists() ? Uri.fromFile(voice) : null, new Timeline.Listener() {
                 @Override public int position() { return video == null ? 0 : video.getCurrentPosition(); }
                 @Override public boolean playing() { return video != null && video.isPlaying(); }
                 @Override public void seek(int ms) { MainActivity.this.seek(ms); }
@@ -362,7 +365,7 @@ public class MainActivity extends Activity {
                 @Override public void change(int index, long start, long end) { changeCue(index, start, end); }
                 @Override public void cover() { saveCover(); }
             });
-            screen.addView(timeline, new LinearLayout.LayoutParams(-1, dp(184)));
+            screen.addView(timeline, new LinearLayout.LayoutParams(-1, dp(230)));
             editor.setVisibility(View.GONE);
         }
         screen.addView(editor, new LinearLayout.LayoutParams(-1, 0, 2));
@@ -428,6 +431,12 @@ public class MainActivity extends Activity {
         }
 
         status = label("", 13);
+        status.addTextChangedListener(new TextWatcher() {  // trống thì không chiếm chỗ
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) { status.setVisibility(s.length() == 0 ? View.GONE : View.VISIBLE); }
+        });
+        status.setVisibility(View.GONE);
         screen.addView(status);
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setVisibility(View.GONE);
@@ -471,7 +480,7 @@ public class MainActivity extends Activity {
         if (!name.equals("main")) {
             Button b = button("‹", () -> select(Timeline.NONE, 0));
             b.setTextSize(26);
-            menuRow.addView(b, new LinearLayout.LayoutParams(dp(44), dp(76)));
+            menuRow.addView(b, new LinearLayout.LayoutParams(dp(44), dp(96)));
         }
         switch (name) {
             case "main":
@@ -513,12 +522,8 @@ public class MainActivity extends Activity {
                 break;
             default:  // audio
                 item("Chọn Nhiều", R.drawable.ic_multi, null, 3);
-                item("Âm Lượng", R.drawable.ic_volume, this::openVolume, 1);
-                item("Xóa", R.drawable.ic_delete, () -> {
-                    write(new File(project, "volume"), "0");
-                    applyVolume();
-                    toast("Đã tắt tiếng video. Chỉnh Âm Lượng để bật lại");
-                }, 1);
+                item("Âm Lượng", R.drawable.ic_volume, null, 3);
+                item("Xóa", R.drawable.ic_delete, null, 3);
         }
     }
 
@@ -530,13 +535,13 @@ public class MainActivity extends Activity {
             else toast(video == null && stage == 1 ? "Cần dự án có video" : "Chưa làm xong, sẽ có ở đợt " + stage);
         });
         style(b, Color.TRANSPARENT, TEXT);
-        b.setTextSize(11);
+        b.setTextSize(13);
         b.setGravity(Gravity.CENTER_HORIZONTAL);
         b.setPadding(dp(2), dp(8), dp(2), 0);
         b.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
         b.setCompoundDrawablePadding(dp(4));
         if (action == null) b.setAlpha(.4f);
-        menuRow.addView(b, new LinearLayout.LayoutParams(dp(80), dp(84)));
+        menuRow.addView(b, new LinearLayout.LayoutParams(dp(96), dp(96)));
     }
 
     private Button control(int icon, Runnable action) {
