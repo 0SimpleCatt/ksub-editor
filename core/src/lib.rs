@@ -101,6 +101,17 @@ pub fn raise_pitch(samples: &[f32], ratio: f32) -> Vec<f32> {
         .collect()
 }
 
+/// Mỗi dòng "ms\tchữ" là một khung hình đã OCR; trả về SRT.
+pub fn tsv_to_srt(tsv: &str, step_ms: u64) -> String {
+    let mut frames: Vec<(u64, &str)> = tsv
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter_map(|(t, text)| Some((t.parse().ok()?, text)))
+        .collect();
+    frames.sort_by_key(|f| f.0);
+    to_srt(&frames_to_cues(&frames, step_ms))
+}
+
 /// Cộng một câu đã đọc vào track giọng tại mốc start_ms.
 pub fn mix_at(track: &mut [f32], clip: &[f32], start_ms: u64, sample_rate: u32) {
     let at = (start_ms * sample_rate as u64 / 1000) as usize;
@@ -119,6 +130,12 @@ mod tests {
         let c = frames_to_cues(&f, 200);
         assert_eq!(c.len(), 3);
         assert_eq!((c[0].start_ms, c[0].end_ms), (0, 400));
+    }
+
+    #[test]
+    fn tsv_frames_become_srt() {
+        let srt = tsv_to_srt("500\t走吧\n0\t走吧\n1000\t\nhỏng\n", 500);
+        assert_eq!(srt, "1\n00:00:00,000 --> 00:00:01,000\n走吧\n\n");
     }
 
     #[test]
@@ -159,6 +176,12 @@ mod android {
             },
             Err(e) => format!("ERR\n{e}"),
         };
+        env.new_string(out).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_vn_ksub_editor_MainActivity_framesToSrt(mut env: JNIEnv, _: JClass, tsv: JString, step_ms: jni::sys::jint) -> jstring {
+        let out = env.get_string(&tsv).map(|s| super::tsv_to_srt(&String::from(s), step_ms as u64)).unwrap_or_default();
         env.new_string(out).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
     }
 }

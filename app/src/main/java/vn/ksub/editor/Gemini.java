@@ -7,6 +7,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.function.IntConsumer;
 import org.json.JSONArray;
@@ -26,7 +28,7 @@ final class Gemini {
     }
 
     static List<String> translate(String key, String model, List<String> source, IntConsumer progress)
-            throws IOException, JSONException {
+            throws IOException, JSONException, InterruptedException {
         List<String> result = new ArrayList<>();
         for (int from = 0; from < source.size(); from += 40) {
             int to = Math.min(from + 40, source.size());
@@ -36,22 +38,16 @@ final class Gemini {
         return result;
     }
 
-    private static List<String> batch(String key, String model, List<String> lines) throws IOException, JSONException {
+    private static List<String> batch(String key, String model, List<String> lines)
+            throws IOException, JSONException, InterruptedException {
         JSONArray input = new JSONArray();
         for (int i = 0; i < lines.size(); i++) input.put(new JSONObject().put("id", i).put("zh", lines.get(i)));
         JSONObject body = new JSONObject()
                 .put("systemInstruction", parts(PROMPT))
                 .put("contents", new JSONArray().put(parts(input.toString()).put("role", "user")))
                 .put("generationConfig", new JSONObject().put("responseMimeType", "application/json"));
-        JSONArray answer = request(key, model + ":generateContent", body)
-                .getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts");
-        StringBuilder text = new StringBuilder();
-        for (int i = 0; i < answer.length(); i++) {
-            JSONObject part = answer.getJSONObject(i);
-            if (!part.optBoolean("thought")) text.append(part.optString("text"));
-        }
         String[] vi = new String[lines.size()];
-        JSONArray items = new JSONArray(text.toString());
+        JSONArray items = generate(key, model, body);
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.getJSONObject(i);
             int id = item.getInt("id");
@@ -65,6 +61,51 @@ final class Gemini {
             out.add(line);
         }
         return out;
+    }
+
+    /** Đọc chữ trong từng ảnh; kết quả cùng thứ tự, "" nếu ảnh không có phụ đề. */
+    static List<String> ocr(String key, String model, List<byte[]> jpegs)
+            throws IOException, JSONException, InterruptedException {
+        JSONArray content = new JSONArray().put(new JSONObject().put("text",
+                "Mỗi ảnh là vùng phụ đề cắt từ một khung hình phim Trung Quốc. Chép nguyên văn chữ phụ đề, "
+                + "không dịch, không đoán. Ảnh không có phụ đề thì text rỗng. Trả về mảng {id, text}, đủ mọi id."));
+        for (int i = 0; i < jpegs.size(); i++) {
+            content.put(new JSONObject().put("text", "id " + i));
+            content.put(new JSONObject().put("inlineData", new JSONObject().put("mimeType", "image/jpeg")
+                    .put("data", Base64.getEncoder().encodeToString(jpegs.get(i)))));
+        }
+        JSONArray items = generate(key, model, new JSONObject()
+                .put("contents", new JSONArray().put(new JSONObject().put("role", "user").put("parts", content)))
+                .put("generationConfig", new JSONObject().put("responseMimeType", "application/json")));
+        String[] texts = new String[jpegs.size()];
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            int id = item.getInt("id");
+            if (id >= 0 && id < texts.length) texts[id] = item.optString("text").replaceAll("\\s+", " ").trim();
+        }
+        for (String t : texts) if (t == null) throw new IOException("Gemini bỏ sót ảnh, bấm Bắt đầu để chạy tiếp");
+        return Arrays.asList(texts);
+    }
+
+    /** Gọi generateContent, chờ rồi thử lại khi quá hạn mức, trả về mảng JSON trong câu trả lời. */
+    private static JSONArray generate(String key, String model, JSONObject body)
+            throws IOException, JSONException, InterruptedException {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                JSONArray answer = request(key, model + ":generateContent", body)
+                        .getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts");
+                StringBuilder text = new StringBuilder();
+                for (int i = 0; i < answer.length(); i++) {
+                    JSONObject part = answer.getJSONObject(i);
+                    if (!part.optBoolean("thought")) text.append(part.optString("text"));
+                }
+                return new JSONArray(text.toString());
+            } catch (IOException e) {
+                String m = String.valueOf(e.getMessage());
+                if (attempt >= 3 || !(m.contains(" 429") || m.contains(" 503"))) throw e;
+                Thread.sleep(15_000L << attempt);
+            }
+        }
     }
 
     private static JSONObject parts(String text) throws JSONException {

@@ -1,6 +1,12 @@
 package vn.ksub.editor;
 
 import android.app.Activity;
+import java.util.Set;
+import java.util.Locale;
+import java.util.HashSet;
+import android.widget.HorizontalScrollView;
+import android.media.MediaMetadataRetriever;
+import android.graphics.Bitmap;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -19,7 +25,6 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.MediaController;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -41,6 +46,9 @@ public class MainActivity extends Activity {
     static { System.loadLibrary("ksub"); }
 
     private static native String checkSrt(String input);
+    private static native String framesToSrt(String tsv, int stepMs);
+
+    private static final int STEP_MS = 500, BATCH = 20;
 
     private static final int PICK_VIDEO = 1, OPEN_SRT = 2, SAVE_SRT = 3;
     private static final int ACCENT = 0xFFFF7A9E;
@@ -55,6 +63,12 @@ public class MainActivity extends Activity {
     private List<long[]> times = new ArrayList<>();
     private List<String> texts = new ArrayList<>();
     private boolean busy;
+    private volatile boolean stop;
+    private Timeline timeline;
+    private RegionBox box;
+    private LinearLayout ocrPanel;
+    private TextView clock;
+    private Button play;
     private int tab;
     private String pending;
 
@@ -67,6 +81,9 @@ public class MainActivity extends Activity {
             for (int i = 0; i < times.size(); i++)
                 if (t >= times.get(i)[0] && t < times.get(i)[1]) now = texts.get(i);
             subtitle.setText(now);
+            timeline.show(times, t, video.getDuration());
+            clock.setText(time(t) + " / " + time(video.getDuration()));
+            play.setText(video.isPlaying() ? "❚❚" : "▶");
             ui.postDelayed(this, 200);
         }
     };
@@ -111,7 +128,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (busy) toast("Đang dịch, đợi xong đã");
+        if (busy) toast("Đang xử lý. Bấm Dừng nếu muốn thoát");
         else if (project != null) { persist(); showTab(tab); }
         else super.onBackPressed();
     }
@@ -119,7 +136,7 @@ public class MainActivity extends Activity {
     // ---------- Màn hình chính ----------
 
     private void showTab(int index) {
-        if (busy) { toast("Đang dịch, đợi xong đã"); return; }
+        if (busy) { toast("Đang xử lý, đợi xong đã"); return; }
         persist();
         closeEditor();
         tab = index;
@@ -212,14 +229,26 @@ public class MainActivity extends Activity {
         project = dir;
         tabs.setVisibility(View.GONE);
         LinearLayout screen = column();
+
+        LinearLayout top = new LinearLayout(this);
+        top.addView(button("←", this::onBackPressed));
+        TextView name = label(read(new File(dir, "name")), 14);
+        name.setSingleLine();
+        top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(button("Xuất SRT", () -> { if (!busy) export(); }));
+        screen.addView(top);
+
+        editor = new EditText(this);
+        editor.setHint("Nhập file SRT hoặc dán phụ đề vào đây");
+        editor.setGravity(Gravity.TOP);
+        editor.setText(read(new File(dir, "sub.srt")));
+
         String uri = read(new File(dir, "video"));
         if (!uri.isEmpty()) {
             FrameLayout stage = new FrameLayout(this);
+            stage.setBackgroundColor(Color.BLACK);
             video = new VideoView(this);
-            MediaController controls = new MediaController(this);
-            controls.setAnchorView(stage);
-            video.setMediaController(controls);
-            video.setOnErrorListener((p, a, b) -> { toast("Không phát được video này"); return true; });
+            video.setOnErrorListener((p, a, c) -> { toast("Không phát được video này"); return true; });
             video.setOnPreparedListener(p -> video.seekTo(1));
             video.setVideoURI(Uri.parse(uri));
             stage.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
@@ -228,21 +257,50 @@ public class MainActivity extends Activity {
             subtitle.setShadowLayer(6, 0, 0, Color.BLACK);
             subtitle.setGravity(Gravity.CENTER);
             stage.addView(subtitle, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-            screen.addView(stage, new LinearLayout.LayoutParams(-1, 0, 2));
+            box = new RegionBox(this, video, read(new File(dir, "region")), ACCENT);
+            box.setVisibility(View.GONE);
+            stage.addView(box, new FrameLayout.LayoutParams(-1, -1));
+            screen.addView(stage, new LinearLayout.LayoutParams(-1, 0, 3));
+
+            LinearLayout controls = new LinearLayout(this);
+            play = button("▶", () -> { if (video.isPlaying()) video.pause(); else video.start(); });
+            controls.addView(play);
+            clock = label("", 13);
+            controls.addView(clock);
+            screen.addView(controls);
+            timeline = new Timeline(this, ACCENT, ms -> video.seekTo(ms));
+            screen.addView(timeline, new LinearLayout.LayoutParams(-1, dp(64)));
+            editor.setVisibility(View.GONE);
         }
-        LinearLayout bar = new LinearLayout(this);
-        addAction(bar, "Nhập SRT", () -> startActivityForResult(
-                new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN_SRT));
-        addAction(bar, "Dịch Gemini", this::translate);
-        addAction(bar, "Xuất SRT", this::export);
-        screen.addView(bar);
-        status = label(read(new File(dir, "name")), 13);
+        screen.addView(editor, new LinearLayout.LayoutParams(-1, 0, 2));
+
+        ocrPanel = column();
+        ocrPanel.addView(label("Engine nhận dạng: OCR Gemini API\nKéo khung trên video cho vừa dòng phụ đề.", 14));
+        ocrPanel.addView(button("✂ Bắt đầu", this::startOcr));
+        ocrPanel.addView(button("Đóng", () -> showOcr(false)));
+        ocrPanel.setVisibility(View.GONE);
+        screen.addView(ocrPanel);
+
+        status = label("", 13);
         screen.addView(status);
-        editor = new EditText(this);
-        editor.setHint("Nhập file SRT hoặc dán phụ đề vào đây");
-        editor.setGravity(Gravity.TOP);
-        editor.setText(read(new File(dir, "sub.srt")));
-        screen.addView(editor, new LinearLayout.LayoutParams(-1, 0, 3));
+
+        LinearLayout tools = new LinearLayout(this);
+        if (video != null) {
+            addAction(tools, "Tạo phụ đề", () -> showOcr(true));
+            addAction(tools, "Phụ đề", () -> {
+                persist();
+                showOcr(false);
+                editor.setVisibility(editor.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+            });
+        }
+        addAction(tools, "Nhập SRT", () -> startActivityForResult(
+                new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN_SRT));
+        addAction(tools, "Dịch Gemini", this::translate);
+        tools.addView(button("Dừng", () -> { if (busy) { stop = true; status.setText("Đang dừng…"); } }));
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.addView(tools);
+        screen.addView(scroll);
+
         page.removeAllViews();
         page.addView(screen);
         refreshCues();
@@ -250,13 +308,118 @@ public class MainActivity extends Activity {
     }
 
     private void addAction(LinearLayout bar, String text, Runnable action) {
-        bar.addView(button(text, () -> { if (!busy) action.run(); }), new LinearLayout.LayoutParams(0, -2, 1));
+        bar.addView(button(text, () -> { if (!busy) action.run(); }));
+    }
+
+    private void showOcr(boolean on) {
+        if (box == null) return;
+        if (on) { video.pause(); editor.setVisibility(View.GONE); }
+        box.setVisibility(on ? View.VISIBLE : View.GONE);
+        ocrPanel.setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+
+    private void startOcr() {
+        if (busy) return;
+        SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        if (prefs.getString("key", "").isEmpty()) { toast("Chưa có Gemini API Key (tab Hệ thống)"); return; }
+        if (editor.getText().toString().trim().isEmpty()) { runOcr(); return; }
+        new AlertDialog.Builder(this).setMessage("Phụ đề hiện tại sẽ được thay bằng kết quả quét. Tiếp tục?")
+                .setPositiveButton("Quét", (d, w) -> runOcr()).setNegativeButton("Huỷ", null).show();
+    }
+
+    private void runOcr() {
+        SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        String key = prefs.getString("key", ""), model = prefs.getString("model", Gemini.DEFAULT_MODEL);
+        File dir = project;
+        String uri = read(new File(dir, "video"));
+        float[] area = box.region();
+        String region = area[0] + " " + area[1] + " " + area[2] + " " + area[3];
+        write(new File(dir, "region"), region);
+        // ocr.tsv giữ các khung đã đọc để lần sau chạy tiếp, không tốn hạn mức lại
+        File cache = new File(dir, "ocr.tsv");
+        String old = read(cache);
+        StringBuilder done = new StringBuilder(old.startsWith(region + "\n") ? old : region + "\n");
+        showOcr(false);
+        begin("Đang quét…");
+        new Thread(() -> {
+            MediaMetadataRetriever source = new MediaMetadataRetriever();
+            try {
+                source.setDataSource(this, Uri.parse(uri));
+                long duration = Long.parseLong(source.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+                Set<Long> have = new HashSet<>();
+                String[] lines = done.toString().split("\n");
+                for (int i = 1; i < lines.length; i++) have.add(Long.parseLong(lines[i].split("\t", 2)[0]));
+                List<Long> at = new ArrayList<>();
+                List<byte[]> images = new ArrayList<>();
+                for (long t = 0; t < duration && !stop; t += STEP_MS) {
+                    if (!have.contains(t)) {
+                        byte[] jpeg = crop(source, t, area);
+                        if (jpeg != null) { at.add(t); images.add(jpeg); }
+                    }
+                    if (images.size() == BATCH || (t + STEP_MS >= duration && !images.isEmpty())) {
+                        List<String> read = Gemini.ocr(key, model, images);
+                        for (int i = 0; i < read.size(); i++) done.append(at.get(i)).append('\t').append(read.get(i)).append('\n');
+                        write(cache, done.toString());
+                        at.clear();
+                        images.clear();
+                        long now = t;
+                        ui.post(() -> { if (!stop) status.setText("Đã quét " + time(now) + " / " + time(duration)); });
+                    }
+                }
+                if (stop) throw new IOException("Đã dừng. Bấm Bắt đầu để quét tiếp");
+                String srt = framesToSrt(done.toString(), STEP_MS);
+                if (srt.isEmpty()) throw new IOException("Không thấy phụ đề trong khung đã chọn");
+                ui.post(() -> {
+                    File current = new File(dir, "sub.srt");
+                    if (current.exists()) write(new File(dir, "truoc-ocr.srt"), read(current));
+                    new File(dir, "goc.srt").delete();
+                    write(current, srt);
+                    endJob("Quét xong. Bấm Dịch Gemini");
+                    if (editor != null && dir.equals(project)) { editor.setText(srt); refreshCues(); }
+                });
+            } catch (Exception e) {
+                ui.post(() -> endJob("Lỗi: " + e.getMessage()));
+            } finally {
+                try { source.release(); } catch (Exception ignored) { }
+            }
+        }).start();
+    }
+
+    /** Cắt vùng phụ đề của khung hình tại thời điểm ms thành JPEG rộng tối đa 640px. */
+    private static byte[] crop(MediaMetadataRetriever source, long ms, float[] area) {
+        Bitmap frame = source.getFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST);
+        if (frame == null) return null;
+        int x = (int) (area[0] * frame.getWidth()), y = (int) (area[1] * frame.getHeight());
+        int w = Math.max(1, Math.min(frame.getWidth() - x, (int) ((area[2] - area[0]) * frame.getWidth())));
+        int h = Math.max(1, Math.min(frame.getHeight() - y, (int) ((area[3] - area[1]) * frame.getHeight())));
+        Bitmap part = Bitmap.createBitmap(frame, x, y, w, h);
+        if (w > 640) part = Bitmap.createScaledBitmap(part, 640, Math.max(1, h * 640 / w), true);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        part.compress(Bitmap.CompressFormat.JPEG, 85, out);
+        return out.toByteArray();
+    }
+
+    private static String time(long ms) {
+        return String.format(Locale.ROOT, "%02d:%02d", ms / 60000, ms / 1000 % 60);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void begin(String message) {
+        busy = true;
+        stop = false;
+        editor.setEnabled(false);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        status.setText(message);
     }
 
     private void closeEditor() {
         ui.removeCallbacks(tick);
         if (video != null) video.stopPlayback();
         video = null;
+        box = null;
         editor = null;
         project = null;
     }
@@ -315,15 +478,15 @@ public class MainActivity extends Activity {
         persist();
         File backup = new File(project, "goc.srt");
         if (!backup.exists()) write(backup, srt);
-        busy = true;
-        editor.setEnabled(false);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        status.setText("Đang dịch " + source.size() + " câu…");
+        begin("Đang dịch " + source.size() + " câu…");
         File target = new File(project, "sub.srt");
         new Thread(() -> {
             try {
                 List<String> vi = Gemini.translate(key, model, source,
-                        done -> ui.post(() -> status.setText("Đã dịch " + done + "/" + source.size())));
+                        done -> {
+                            if (stop) throw new IllegalStateException("Đã dừng");
+                            ui.post(() -> status.setText("Đã dịch " + done + "/" + source.size()));
+                        });
                 for (int i = 0; i < vi.size(); i++) {
                     String[] lines = blocks[index.get(i)].split("\n", 3);
                     blocks[index.get(i)] = lines[0] + "\n" + lines[1] + "\n" + vi.get(i);
@@ -331,17 +494,17 @@ public class MainActivity extends Activity {
                 String out = String.join("\n\n", blocks) + "\n\n";
                 ui.post(() -> {
                     write(target, out);
-                    finishTranslate("Dịch xong");
+                    endJob("Dịch xong");
                     // Activity có thể đã được tạo lại trong lúc dịch
                     if (editor != null && target.getParentFile().equals(project)) { editor.setText(out); refreshCues(); }
                 });
             } catch (Exception e) {
-                ui.post(() -> finishTranslate("Lỗi: " + e.getMessage()));
+                ui.post(() -> endJob("Lỗi: " + e.getMessage()));
             }
         }).start();
     }
 
-    private void finishTranslate(String message) {
+    private void endJob(String message) {
         busy = false;
         if (editor != null) editor.setEnabled(true);
         if (status != null) status.setText(message);

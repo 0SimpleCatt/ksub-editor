@@ -1,0 +1,76 @@
+package vn.ksub.editor;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.view.MotionEvent;
+import android.view.View;
+
+/** Khung chọn vùng phụ đề, lưu theo tỉ lệ so với hình video: trái, trên, phải, dưới. */
+final class RegionBox extends View {
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final View video;
+    private final float[] r = {.1f, .78f, .9f, .98f};
+    private final float density;
+    private int handle;  // 1 góc trên trái, 2 góc dưới phải, 3 kéo cả khung
+    private float lastX, lastY;
+
+    RegionBox(Context context, View video, String saved, int color) {
+        super(context);
+        this.video = video;
+        density = context.getResources().getDisplayMetrics().density;
+        paint.setColor(color);
+        String[] parts = saved.trim().split(" ");
+        if (parts.length == 4) for (int i = 0; i < 4; i++) r[i] = Float.parseFloat(parts[i]);
+    }
+
+    float[] region() {
+        return r.clone();
+    }
+
+    private float x(float f) { return video.getLeft() + f * video.getWidth(); }
+
+    private float y(float f) { return video.getTop() + f * video.getHeight(); }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2 * density);
+        canvas.drawRect(x(r[0]), y(r[1]), x(r[2]), y(r[3]), paint);
+        paint.setStyle(Paint.Style.FILL);
+        canvas.drawCircle(x(r[0]), y(r[1]), 9 * density, paint);
+        canvas.drawCircle(x(r[2]), y(r[3]), 9 * density, paint);
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        if (video.getWidth() == 0 || video.getHeight() == 0) return false;
+        float near = 32 * density;
+        if (e.getAction() == MotionEvent.ACTION_DOWN) {
+            if (Math.hypot(e.getX() - x(r[0]), e.getY() - y(r[1])) < near) handle = 1;
+            else if (Math.hypot(e.getX() - x(r[2]), e.getY() - y(r[3])) < near) handle = 2;
+            else handle = 3;
+        } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
+            float dx = (e.getX() - lastX) / video.getWidth(), dy = (e.getY() - lastY) / video.getHeight();
+            if (handle == 1) {
+                r[0] = clamp(r[0] + dx, 0, r[2] - .05f);
+                r[1] = clamp(r[1] + dy, 0, r[3] - .03f);
+            } else if (handle == 2) {
+                r[2] = clamp(r[2] + dx, r[0] + .05f, 1);
+                r[3] = clamp(r[3] + dy, r[1] + .03f, 1);
+            } else {
+                dx = clamp(dx, -r[0], 1 - r[2]);
+                dy = clamp(dy, -r[1], 1 - r[3]);
+                r[0] += dx; r[2] += dx; r[1] += dy; r[3] += dy;
+            }
+            invalidate();
+        }
+        lastX = e.getX();
+        lastY = e.getY();
+        return true;
+    }
+
+    private static float clamp(float v, float low, float high) {
+        return Math.max(low, Math.min(high, v));
+    }
+}
