@@ -1,0 +1,8 @@
+<resources>
+    <style name="Ksub" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#FF7A9E</item>
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">#0F1014</item>
+        <item name="android:navigationBarColor">#0F1014</item>
+    </style>
+</resources>
