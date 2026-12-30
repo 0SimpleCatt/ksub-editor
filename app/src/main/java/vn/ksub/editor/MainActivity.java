@@ -1,6 +1,10 @@
 package vn.ksub.editor;
 
 import android.app.Activity;
+import androidx.media3.transformer.Transformer;
+import androidx.media3.transformer.ProgressHolder;
+import android.widget.ProgressBar;
+import android.provider.DocumentsContract;
 import java.util.Set;
 import java.util.Locale;
 import java.util.HashSet;
@@ -50,7 +54,7 @@ public class MainActivity extends Activity {
 
     private static final int STEP_MS = 500, BATCH = 20;
 
-    private static final int PICK_VIDEO = 1, OPEN_SRT = 2, SAVE_SRT = 3;
+    private static final int PICK_VIDEO = 1, OPEN_SRT = 2, SAVE_SRT = 3, SAVE_VIDEO = 4;
     private static final int ACCENT = 0xFFFF7A9E;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -68,6 +72,9 @@ public class MainActivity extends Activity {
     private RegionBox box;
     private LinearLayout ocrPanel;
     private TextView clock;
+    private ProgressBar bar;
+    private Transformer exporting;
+    private Uri exportTarget;
     private Button play;
     private int tab;
     private String pending;
@@ -124,6 +131,12 @@ public class MainActivity extends Activity {
     protected void onPause() {
         persist();
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (exporting != null) exporting.cancel();
+        super.onDestroy();
     }
 
     @Override
@@ -235,7 +248,7 @@ public class MainActivity extends Activity {
         TextView name = label(read(new File(dir, "name")), 14);
         name.setSingleLine();
         top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-        top.addView(button("Xuất SRT", () -> { if (!busy) export(); }));
+        top.addView(button("Xuất", () -> { if (!busy) chooseExport(); }));
         screen.addView(top);
 
         editor = new EditText(this);
@@ -283,6 +296,9 @@ public class MainActivity extends Activity {
 
         status = label("", 13);
         screen.addView(status);
+        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setVisibility(View.GONE);
+        screen.addView(bar);
 
         LinearLayout tools = new LinearLayout(this);
         if (video != null) {
@@ -296,7 +312,13 @@ public class MainActivity extends Activity {
         addAction(tools, "Nhập SRT", () -> startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN_SRT));
         addAction(tools, "Dịch Gemini", this::translate);
-        tools.addView(button("Dừng", () -> { if (busy) { stop = true; status.setText("Đang dừng…"); } }));
+        tools.addView(button("Dừng", () -> { if (!busy) return;
+            stop = true;
+            status.setText("Đang dừng…");
+            if (exporting != null) {
+                exporting.cancel();
+                exportDone(new IOException("Đã dừng"), null);
+            } }));
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.addView(tools);
         screen.addView(scroll);
@@ -355,6 +377,8 @@ public class MainActivity extends Activity {
                     if (!have.contains(t)) {
                         byte[] jpeg = crop(source, t, area);
                         if (jpeg != null) { at.add(t); images.add(jpeg); }
+                        long now = t;
+                        ui.post(() -> progress("Đang quét", (int) (100 * now / duration)));
                     }
                     if (images.size() == BATCH || (t + STEP_MS >= duration && !images.isEmpty())) {
                         List<String> read = Gemini.ocr(key, model, images);
@@ -362,8 +386,6 @@ public class MainActivity extends Activity {
                         write(cache, done.toString());
                         at.clear();
                         images.clear();
-                        long now = t;
-                        ui.post(() -> { if (!stop) status.setText("Đã quét " + time(now) + " / " + time(duration)); });
                     }
                 }
                 if (stop) throw new IOException("Đã dừng. Bấm Bắt đầu để quét tiếp");
@@ -413,6 +435,94 @@ public class MainActivity extends Activity {
         editor.setEnabled(false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         status.setText(message);
+    }
+
+    private void progress(String what, int percent) {
+        if (!busy || stop || status == null) return;
+        status.setText(what + " " + percent + "%");
+        bar.setProgress(percent);
+        bar.setVisibility(View.VISIBLE);
+    }
+
+    private void chooseExport() {
+        if (video == null) { export(); return; }
+        new AlertDialog.Builder(this).setItems(new String[] {"Video MP4 có phụ đề", "File SRT"}, (d, which) -> {
+            if (which == 1) { export(); return; }
+            if (checked() == null) return;
+            persist();
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("video/mp4").putExtra(Intent.EXTRA_TITLE, "ksub.mp4"), SAVE_VIDEO);
+        }).show();
+    }
+
+    private File rendering() {
+        return new File(getCacheDir(), "export.mp4");
+    }
+
+    private void exportVideo(Uri target) {
+        if (video == null || busy || checked() == null) { discard(target); return; }
+        refreshCues();
+        Uri source = Uri.parse(read(new File(project, "video")));
+        MediaMetadataRetriever info = new MediaMetadataRetriever();
+        try {
+            info.setDataSource(this, source);
+            int w = Integer.parseInt(info.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+            int h = Integer.parseInt(info.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+            String turn = info.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+            if ("90".equals(turn) || "270".equals(turn)) { int swap = w; w = h; h = swap; }
+            video.pause();
+            showOcr(false);
+            begin("Đang xuất video 0%");
+            exporting = Burner.start(this, source, rendering().getPath(), w, h, times, texts,
+                    error -> exportDone(error, target));
+            exportTarget = target;
+            ui.post(exportTick);
+        } catch (Exception e) {
+            exportDone(e, target);
+        } finally {
+            try { info.release(); } catch (Exception ignored) { }
+        }
+    }
+
+    private final Runnable exportTick = new Runnable() {
+        @Override
+        public void run() {
+            if (exporting == null) return;
+            ProgressHolder holder = new ProgressHolder();
+            if (exporting.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE)
+                progress("Đang xuất video", Math.min(99, holder.progress));
+            ui.postDelayed(this, 500);
+        }
+    };
+
+    /** Xuất xong thì chép sang nơi người dùng chọn; lỗi hoặc dừng thì xoá file dở. */
+    private void exportDone(Exception error, Uri target) {
+        Uri to = target != null ? target : exportTarget;
+        exporting = null;
+        if (error != null) {
+            discard(to);
+            rendering().delete();
+            endJob("Lỗi xuất video: " + error.getMessage());
+            return;
+        }
+        progress("Đang lưu file", 99);
+        new Thread(() -> {
+            String message = "Đã xuất video 100%";
+            try (OutputStream out = getContentResolver().openOutputStream(to, "wt")) {
+                Files.copy(rendering().toPath(), out);
+            } catch (Exception e) {
+                discard(to);
+                message = "Lỗi lưu video: " + e.getMessage();
+            }
+            rendering().delete();
+            String shown = message;
+            ui.post(() -> endJob(shown));
+        }).start();
+    }
+
+    private void discard(Uri uri) {
+        if (uri == null) return;
+        try { DocumentsContract.deleteDocument(getContentResolver(), uri); } catch (Exception ignored) { }
     }
 
     private void closeEditor() {
@@ -485,7 +595,7 @@ public class MainActivity extends Activity {
                 List<String> vi = Gemini.translate(key, model, source,
                         done -> {
                             if (stop) throw new IllegalStateException("Đã dừng");
-                            ui.post(() -> status.setText("Đã dịch " + done + "/" + source.size()));
+                            ui.post(() -> progress("Đang dịch", 100 * done / source.size()));
                         });
                 for (int i = 0; i < vi.size(); i++) {
                     String[] lines = blocks[index.get(i)].split("\n", 3);
@@ -506,6 +616,7 @@ public class MainActivity extends Activity {
 
     private void endJob(String message) {
         busy = false;
+        if (bar != null) bar.setVisibility(View.GONE);
         if (editor != null) editor.setEnabled(true);
         if (status != null) status.setText(message);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -532,6 +643,8 @@ public class MainActivity extends Activity {
                     editor.setText(new String(readAll(in, 1_000_000), StandardCharsets.UTF_8));
                 }
                 persist();
+            } else if (request == SAVE_VIDEO) {
+                exportVideo(uri);
             } else if (request == SAVE_SRT) {
                 try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
                     out.write(pending.getBytes(StandardCharsets.UTF_8));

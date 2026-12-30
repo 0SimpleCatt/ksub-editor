@@ -1,0 +1,88 @@
+package vn.ksub.editor;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.net.Uri;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.AbsoluteSizeSpan;
+import android.text.style.BackgroundColorSpan;
+import android.text.style.ForegroundColorSpan;
+import androidx.media3.common.Effect;
+import androidx.media3.common.MediaItem;
+import androidx.media3.effect.OverlayEffect;
+import androidx.media3.effect.OverlaySettings;
+import androidx.media3.effect.TextOverlay;
+import androidx.media3.effect.TextureOverlay;
+import androidx.media3.transformer.Composition;
+import androidx.media3.transformer.EditedMediaItem;
+import androidx.media3.transformer.Effects;
+import androidx.media3.transformer.ExportException;
+import androidx.media3.transformer.ExportResult;
+import androidx.media3.transformer.Transformer;
+import com.google.common.collect.ImmutableList;
+import java.util.List;
+import java.util.function.Consumer;
+
+/** Ghi phụ đề lên hình bằng bộ mã hoá của máy. Phải gọi từ luồng giao diện. */
+final class Burner {
+    static Transformer start(Context context, Uri video, String output, int width, int height,
+            List<long[]> times, List<String> texts, Consumer<Exception> done) {
+        int size = Math.max(18, Math.min(width, height) / 18);
+        int perLine = Math.max(12, (int) (width * 0.9f / (size * 0.55f)));
+        OverlaySettings settings = new OverlaySettings.Builder()
+                .setBackgroundFrameAnchor(0f, -0.9f)  // sát đáy
+                .setOverlayFrameAnchor(0f, -1f)
+                .build();
+        TextOverlay overlay = new TextOverlay() {
+            @Override
+            public SpannableString getText(long timeUs) {
+                long t = timeUs / 1000;
+                for (int i = 0; i < times.size(); i++) {
+                    if (t < times.get(i)[0] || t >= times.get(i)[1]) continue;
+                    SpannableString s = new SpannableString(wrap(texts.get(i), perLine));
+                    int flag = Spanned.SPAN_INCLUSIVE_EXCLUSIVE;
+                    s.setSpan(new AbsoluteSizeSpan(size), 0, s.length(), flag);
+                    s.setSpan(new ForegroundColorSpan(Color.WHITE), 0, s.length(), flag);
+                    s.setSpan(new BackgroundColorSpan(0xA0000000), 0, s.length(), flag);
+                    return s;
+                }
+                return new SpannableString(" ");  // chuỗi rỗng sẽ tạo ảnh rộng 0 và lỗi
+            }
+
+            @Override
+            public OverlaySettings getOverlaySettings(long timeUs) {
+                return settings;
+            }
+        };
+        Effects effects = new Effects(ImmutableList.of(),
+                ImmutableList.<Effect>of(new OverlayEffect(ImmutableList.<TextureOverlay>of(overlay))));
+        Transformer transformer = new Transformer.Builder(context)
+                .addListener(new Transformer.Listener() {
+                    @Override
+                    public void onCompleted(Composition composition, ExportResult result) {
+                        done.accept(null);
+                    }
+
+                    @Override
+                    public void onError(Composition composition, ExportResult result, ExportException error) {
+                        done.accept(error);
+                    }
+                })
+                .build();
+        transformer.start(new EditedMediaItem.Builder(MediaItem.fromUri(video)).setEffects(effects).build(), output);
+        return transformer;
+    }
+
+    private static String wrap(String text, int perLine) {
+        StringBuilder out = new StringBuilder();
+        int length = 0;
+        for (String word : text.split(" ")) {
+            if (length > 0 && length + word.length() + 1 > perLine) { out.append('\n'); length = 0; }
+            else if (length > 0) { out.append(' '); length++; }
+            out.append(word);
+            length += word.length();
+        }
+        return out.toString();
+    }
+}
