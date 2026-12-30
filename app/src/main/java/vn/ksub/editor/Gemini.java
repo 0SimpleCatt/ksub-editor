@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -30,8 +31,8 @@ final class Gemini {
     static List<String> translate(String key, String model, List<String> source, IntConsumer progress)
             throws IOException, JSONException, InterruptedException {
         List<String> result = new ArrayList<>();
-        for (int from = 0; from < source.size(); from += 40) {
-            int to = Math.min(from + 40, source.size());
+        for (int from = 0; from < source.size(); from += 25) {
+            int to = Math.min(from + 25, source.size());
             result.addAll(batch(key, model, source.subList(from, to)));
             progress.accept(to);
         }
@@ -90,6 +91,9 @@ final class Gemini {
     /** Gọi generateContent, chờ rồi thử lại khi quá hạn mức, trả về mảng JSON trong câu trả lời. */
     private static JSONArray generate(String key, String model, JSONObject body)
             throws IOException, JSONException, InterruptedException {
+        // model Gemini 3 mặc định suy nghĩ lâu, dễ quá thời gian chờ
+        if (model.startsWith("gemini-3")) body.getJSONObject("generationConfig")
+                .put("thinkingConfig", new JSONObject().put("thinkingLevel", "low"));
         for (int attempt = 0; ; attempt++) {
             try {
                 JSONArray answer = request(key, model + ":generateContent", body)
@@ -102,7 +106,11 @@ final class Gemini {
                 return new JSONArray(text.toString());
             } catch (IOException e) {
                 String m = String.valueOf(e.getMessage());
-                if (attempt >= 3 || !(m.contains(" 429") || m.contains(" 503"))) throw e;
+                boolean slow = e instanceof SocketTimeoutException;
+                if (attempt >= 3 || !(slow || m.contains(" 429") || m.contains(" 500") || m.contains(" 503"))) {
+                    if (slow) throw new IOException("Gemini phản hồi quá lâu. Kiểm tra mạng hoặc chọn OCR ONNX");
+                    throw e;
+                }
                 Thread.sleep(15_000L << attempt);
             }
         }
@@ -116,7 +124,7 @@ final class Gemini {
         HttpURLConnection c = (HttpURLConnection) new URL(API + path).openConnection();
         try {
             c.setConnectTimeout(30_000);
-            c.setReadTimeout(180_000);
+            c.setReadTimeout(120_000);
             c.setRequestProperty("x-goog-api-key", key);
             if (body != null) {
                 c.setDoOutput(true);

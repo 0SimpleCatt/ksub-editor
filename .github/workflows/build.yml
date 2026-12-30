@@ -20,6 +20,12 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: debug-keystore-v1
+      - name: Tải model OCR
+        run: |
+          mkdir -p app/src/main/assets
+          curl -fsSL -o app/src/main/assets/rec.onnx https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx
+          echo "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b  app/src/main/assets/rec.onnx" | sha256sum -c
+          grep -qa character app/src/main/assets/rec.onnx
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:

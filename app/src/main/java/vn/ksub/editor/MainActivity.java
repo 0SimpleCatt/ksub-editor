@@ -1,6 +1,8 @@
 package vn.ksub.editor;
 
 import android.app.Activity;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.Typeface;
@@ -56,7 +58,7 @@ public class MainActivity extends Activity {
     private static native String checkSrt(String input);
     private static native String framesToSrt(String tsv, int stepMs);
 
-    private static final int STEP_MS = 500, BATCH = 20;
+    private static final int STEP_MS = 500, BATCH = 10;
 
     private static final int PICK_VIDEO = 1, OPEN_SRT = 2, SAVE_SRT = 3, SAVE_VIDEO = 4;
     private static final int ACCENT = 0xFFFF7A9E;
@@ -317,7 +319,19 @@ public class MainActivity extends Activity {
         ocrPanel = column();
         ocrPanel.setBackground(rounded(CARD));
         ocrPanel.setPadding(dp(12), dp(8), dp(12), dp(8));
-        ocrPanel.addView(label("Engine nhận dạng: OCR Gemini API\nKéo khung trên video cho vừa dòng phụ đề.", 14));
+        ocrPanel.addView(label("Kéo khung trên video cho vừa đúng MỘT dòng phụ đề.", 14));
+        RadioGroup engines = new RadioGroup(this);
+        String[] engineNames = {"Gemini API (cần mạng, tốn hạn mức)", "OCR ONNX (chạy trên máy, không tốn hạn mức)"};
+        SharedPreferences settings = getSharedPreferences("settings", MODE_PRIVATE);
+        for (int i = 0; i < engineNames.length; i++) {
+            RadioButton choice = new RadioButton(this);
+            choice.setId(i + 1);
+            choice.setText(engineNames[i]);
+            engines.addView(choice);
+        }
+        engines.check(settings.getBoolean("onnx", false) ? 2 : 1);
+        engines.setOnCheckedChangeListener((g, id) -> settings.edit().putBoolean("onnx", id == 2).apply());
+        ocrPanel.addView(engines);
         Button start = button("✂ Bắt đầu", this::startOcr);
         style(start, ACCENT, BACK);
         ocrPanel.addView(start, spaced(-1, 0));
@@ -383,7 +397,7 @@ public class MainActivity extends Activity {
     private void startOcr() {
         if (busy) return;
         SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
-        if (prefs.getString("key", "").isEmpty()) { toast("Chưa có Gemini API Key (tab Hệ thống)"); return; }
+        if (!prefs.getBoolean("onnx", false) && prefs.getString("key", "").isEmpty()) { toast("Chưa có Gemini API Key (tab Hệ thống)"); return; }
         if (editor.getText().toString().trim().isEmpty()) { runOcr(); return; }
         new AlertDialog.Builder(this).setMessage("Phụ đề hiện tại sẽ được thay bằng kết quả quét. Tiếp tục?")
                 .setPositiveButton("Quét", (d, w) -> runOcr()).setNegativeButton("Huỷ", null).show();
@@ -392,11 +406,13 @@ public class MainActivity extends Activity {
     private void runOcr() {
         SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
         String key = prefs.getString("key", ""), model = prefs.getString("model", Gemini.DEFAULT_MODEL);
+        boolean onnx = prefs.getBoolean("onnx", false);
         File dir = project;
         String uri = read(new File(dir, "video"));
         float[] area = box.region();
-        String region = area[0] + " " + area[1] + " " + area[2] + " " + area[3];
-        write(new File(dir, "region"), region);
+        String box4 = area[0] + " " + area[1] + " " + area[2] + " " + area[3];
+        write(new File(dir, "region"), box4);
+        String region = box4 + (onnx ? " onnx" : " gemini");  // đổi engine thì quét lại từ đầu
         // ocr.tsv giữ các khung đã đọc để lần sau chạy tiếp, không tốn hạn mức lại
         File cache = new File(dir, "ocr.tsv");
         String old = read(cache);
@@ -405,23 +421,33 @@ public class MainActivity extends Activity {
         begin("Đang quét…");
         new Thread(() -> {
             MediaMetadataRetriever source = new MediaMetadataRetriever();
+            OnnxOcr local = null;
             try {
+                if (onnx) local = new OnnxOcr(this);
                 source.setDataSource(this, Uri.parse(uri));
                 long duration = Long.parseLong(source.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
                 Set<Long> have = new HashSet<>();
                 String[] lines = done.toString().split("\n");
                 for (int i = 1; i < lines.length; i++) have.add(Long.parseLong(lines[i].split("\t", 2)[0]));
                 List<Long> at = new ArrayList<>();
-                List<byte[]> images = new ArrayList<>();
+                List<Bitmap> images = new ArrayList<>();
+                int batch = onnx ? 1 : BATCH;
                 for (long t = 0; t < duration && !stop; t += STEP_MS) {
                     if (!have.contains(t)) {
-                        byte[] jpeg = crop(source, t, area);
-                        if (jpeg != null) { at.add(t); images.add(jpeg); }
+                        Bitmap part = crop(source, t, area);
+                        if (part != null) { at.add(t); images.add(part); }
                         long now = t;
                         ui.post(() -> progress("Đang quét", (int) (100 * now / duration)));
                     }
-                    if (images.size() == BATCH || (t + STEP_MS >= duration && !images.isEmpty())) {
-                        List<String> read = Gemini.ocr(key, model, images);
+                    if (images.size() == batch || (t + STEP_MS >= duration && !images.isEmpty())) {
+                        List<String> read = new ArrayList<>();
+                        if (local != null) {
+                            read.add(local.read(images.get(0)));
+                        } else {
+                            List<byte[]> jpegs = new ArrayList<>();
+                            for (Bitmap image : images) jpegs.add(jpeg(image));
+                            read = Gemini.ocr(key, model, jpegs);
+                        }
                         for (int i = 0; i < read.size(); i++) done.append(at.get(i)).append('\t').append(read.get(i)).append('\n');
                         write(cache, done.toString());
                         at.clear();
@@ -443,19 +469,24 @@ public class MainActivity extends Activity {
                 ui.post(() -> endJob("Lỗi: " + e.getMessage()));
             } finally {
                 try { source.release(); } catch (Exception ignored) { }
+                try { if (local != null) local.close(); } catch (Exception ignored) { }
             }
         }).start();
     }
 
-    /** Cắt vùng phụ đề của khung hình tại thời điểm ms thành JPEG rộng tối đa 640px. */
-    private static byte[] crop(MediaMetadataRetriever source, long ms, float[] area) {
+    /** Cắt vùng phụ đề của khung hình tại thời điểm ms. */
+    private static Bitmap crop(MediaMetadataRetriever source, long ms, float[] area) {
         Bitmap frame = source.getFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST);
         if (frame == null) return null;
         int x = (int) (area[0] * frame.getWidth()), y = (int) (area[1] * frame.getHeight());
         int w = Math.max(1, Math.min(frame.getWidth() - x, (int) ((area[2] - area[0]) * frame.getWidth())));
         int h = Math.max(1, Math.min(frame.getHeight() - y, (int) ((area[3] - area[1]) * frame.getHeight())));
-        Bitmap part = Bitmap.createBitmap(frame, x, y, w, h);
-        if (w > 640) part = Bitmap.createScaledBitmap(part, 640, Math.max(1, h * 640 / w), true);
+        return Bitmap.createBitmap(frame, x, y, w, h);
+    }
+
+    private static byte[] jpeg(Bitmap part) {
+        if (part.getWidth() > 640)
+            part = Bitmap.createScaledBitmap(part, 640, Math.max(1, part.getHeight() * 640 / part.getWidth()), true);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         part.compress(Bitmap.CompressFormat.JPEG, 85, out);
         return out.toByteArray();
