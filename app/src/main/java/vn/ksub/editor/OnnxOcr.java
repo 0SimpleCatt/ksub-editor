@@ -85,7 +85,7 @@ final class OnnxOcr implements AutoCloseable {
             }
             last = best;
         }
-        int[] keep = Cues.solid(prob, count);
+        int[] keep = Cues.solid(found, prob, count);
         StringBuilder text = new StringBuilder(), dropped = new StringBuilder();
         float total = 0;
         for (int i = 0; i < count; i++)

@@ -36,7 +36,7 @@ fn same_line(a: &str, b: &str) -> bool {
 
 /// "一" ở đầu hay "一", "人" ở cuối thường là vệt nền; bỏ nếu có khung khác đọc ra đúng câu không có nó.
 fn without_junk(best: &str, votes: &[(String, u64)]) -> String {
-    let cut = [best.strip_prefix('一'), best.strip_suffix('一'), best.strip_suffix('人')];
+    let cut = [best.strip_prefix('一'), best.strip_suffix('一'), best.strip_suffix('人'), best.strip_prefix('「')];
     cut.into_iter().flatten().find(|c| votes.iter().any(|v| v.0 == *c)).unwrap_or(best).to_string()
 }
 

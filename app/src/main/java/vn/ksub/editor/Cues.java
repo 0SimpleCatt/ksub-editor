@@ -141,14 +141,19 @@ final class Cues {
     }
 
     /**
-     * Vệt nền ở hai mép hay bị đọc thành một chữ lạ với điểm thấp. Trả về {đầu, sau cuối} của đoạn giữ lại
-     * sau khi bỏ các chữ điểm thấp ở hai mép; câu chỉ còn một chữ thì không cắt tiếp.
+     * Vệt nền ở hai mép hay bị đọc thành một chữ lạ. Trả về {đầu, sau cuối} của đoạn giữ lại.
+     * Chữ thật ở mép cũng có lúc điểm 0,5–0,6 (说, 那, 脉) nên chỉ bỏ khi điểm cực thấp,
+     * hoặc điểm thấp và đúng là loại rác hay gặp: 一, 人, chữ Latin, số.
      */
-    static int[] solid(float[] prob, int n) {
+    static int[] solid(String[] found, float[] prob, int n) {
         int from = 0, to = n;
-        while (to - from > 1 && prob[from] < .6f) from++;
-        while (to - from > 1 && prob[to - 1] < .6f) to--;
+        while (to - from > 1 && junk(found[from], prob[from])) from++;
+        while (to - from > 1 && junk(found[to - 1], prob[to - 1])) to--;
         return new int[] {from, to};
+    }
+
+    private static boolean junk(String c, float p) {
+        return p < .3f || p < .6f && c.matches("[一人A-Za-z0-9]");
     }
 
     /** 1 = chắc chắn vẫn chữ cũ, -1 = chữ đã đổi, 0 = không đủ viền chữ để biết. */

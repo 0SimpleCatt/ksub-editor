@@ -45,8 +45,11 @@ class CuesTest {
         boolean[] line = new boolean[60 * 6];  // vệt nhiễu ở cột 1, chữ ở cột 30..49
         for (int y = 0; y < 6; y++) { line[y * 60 + 1] = true; for (int x = 30; x < 50; x++) line[y * 60 + x] = true; }
         check(java.util.Arrays.equals(Cues.textCols(line, 60, 0, 6), new int[] {27, 53}));
-        check(java.util.Arrays.equals(Cues.solid(new float[] {.4f, .99f, .98f, .1f}, 4), new int[] {1, 3}));
-        check(java.util.Arrays.equals(Cues.solid(new float[] {.2f}, 1), new int[] {0, 1}));
+        check(java.util.Arrays.equals(Cues.solid(new String[] {"一", "话", "啊", "埼"},
+                new float[] {.4f, .99f, .98f, .04f}, 4), new int[] {1, 3}));
+        check(java.util.Arrays.equals(Cues.solid(new String[] {"说", "话", "那"},
+                new float[] {.59f, .99f, .59f}, 3), new int[] {0, 3}));
+        check(java.util.Arrays.equals(Cues.solid(new String[] {"一"}, new float[] {.2f}, 1), new int[] {0, 1}));
         System.out.println("Cues OK");
     }
 }
