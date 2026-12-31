@@ -83,7 +83,9 @@ public class MainActivity extends Activity {
     private SubtitleView subtitle;
     private TitleView title;
     private RegionBox blurBox;
-    private LinearLayout textPanel, blurPanel;
+    private LinearLayout textPanel, blurPanel, titlePanel;
+    private EditText titleText;
+    private SeekBar titleSize, titleFade, titleSpeed;
     private SeekBar sizeBar, blurBar;
     private boolean blurOn;
     private List<long[]> times = new ArrayList<>();
@@ -124,6 +126,7 @@ public class MainActivity extends Activity {
             subtitle.setText(now);
             title.invalidate();
             boolean panel = editor.getVisibility() == View.VISIBLE || textPanel.getVisibility() == View.VISIBLE
+                    || titlePanel.getVisibility() == View.VISIBLE
                     || blurPanel.getVisibility() == View.VISIBLE || ocrPanel.getVisibility() == View.VISIBLE;
             timeline.setVisibility(panel ? View.GONE : View.VISIBLE);
             timeline.show(times, texts, video.getDuration(), track, selected);
@@ -342,7 +345,7 @@ public class MainActivity extends Activity {
             subtitle = new SubtitleView(this, video, read(new File(dir, "style")),
                     () -> write(new File(dir, "style"), subtitle.save()));
             stage.addView(subtitle, new FrameLayout.LayoutParams(-1, -1));
-            title = new TitleView(this, video, read(new File(dir, "title")), this::saveTitle);
+            title = new TitleView(this, video, read(new File(dir, "title")), () -> { saveTitle(); syncTitle(); });
             stage.addView(title, new FrameLayout.LayoutParams(-1, -1));
             box = new RegionBox(this, video, read(new File(dir, "region")), ACCENT);
             box.setVisibility(View.GONE);
@@ -427,6 +430,40 @@ public class MainActivity extends Activity {
                 write(new File(dir, "style"), subtitle.save());
             }), spaced(-1, 0));
             screen.addView(textPanel);
+
+            titlePanel = panel("Sửa tiêu đề");
+            LinearLayout titleLine = new LinearLayout(this);
+            titleText = new EditText(this);
+            titleText.setSingleLine(true);
+            titleLine.addView(titleText, new LinearLayout.LayoutParams(0, -2, 1));
+            titleLine.addView(button("✓", () -> {
+                String value = titleText.getText().toString().replaceAll("\\s+", " ").trim();
+                if (value.isEmpty()) return;
+                title.text = value;
+                saveTitle();
+            }));
+            titlePanel.addView(titleLine);
+            LinearLayout fonts = new LinearLayout(this);
+            for (int i = 0; i < TitleView.FONTS.length; i++) {
+                int index = i;
+                Button b = button(TitleView.FONT_NAMES[i], () -> { title.font = index; saveTitle(); });
+                b.setTypeface(Typeface.create(TitleView.FONTS[i], Typeface.NORMAL));
+                fonts.addView(b, spaced(-2, 0));
+            }
+            HorizontalScrollView fontRow = new HorizontalScrollView(this);
+            fontRow.addView(fonts);
+            titlePanel.addView(fontRow);
+            titleSize = slider(100, 0, value -> { title.size = .025f + value * .00175f; saveTitle(); });
+            titleFade = slider(90, 0, value -> { title.fade = value; saveTitle(); });
+            titleSpeed = slider(300, 100, value -> { title.speed = Math.max(10, value); saveTitle(); });
+            titlePanel.addView(label("Cỡ chữ", 13));
+            titlePanel.addView(numbered(titleSize));
+            titlePanel.addView(label("Độ mờ", 13));
+            titlePanel.addView(numbered(titleFade));
+            titlePanel.addView(label("Tốc độ chuyển động (%)", 13));
+            titlePanel.addView(numbered(titleSpeed));
+            titlePanel.addView(button("Xong", this::closePanels), spaced(-1, 0));
+            screen.addView(titlePanel);
 
             blurPanel = panel("Kéo khung để di chuyển, kéo góc để đổi kích thước. Độ mờ:");
             String[] saved = read(new File(dir, "blur")).split(" ");
@@ -532,6 +569,7 @@ public class MainActivity extends Activity {
             case "title":
                 item("Sửa", R.drawable.ic_edit, this::editTitle, 1);
                 item("Xóa", R.drawable.ic_delete, () -> {
+                    closePanels();
                     title.text = "";
                     new File(project, "title").delete();
                     select(Timeline.NONE, 0);
@@ -542,7 +580,7 @@ public class MainActivity extends Activity {
                     if (title.bounce) video.start();
                     toast(title.bounce ? "Tiêu đề đang nảy. Bấm lần nữa để dừng" : "Đã tắt chuyển động");
                 }, 1);
-                item("Mặc định", R.drawable.ic_pin, () -> { title.reset(); saveTitle(); }, 1);
+                item("Mặc định", R.drawable.ic_pin, () -> { title.reset(); saveTitle(); syncTitle(); }, 1);
                 break;
             case "video":
                 item("Âm lượng", R.drawable.ic_volume, this::openVolume, 1);
@@ -618,16 +656,17 @@ public class MainActivity extends Activity {
     }
 
     private void editTitle() {
-        EditText input = new EditText(this);
-        input.setText(title.text);
-        new AlertDialog.Builder(this).setTitle("Sửa tiêu đề").setView(input)
-                .setPositiveButton("Lưu", (d, w) -> {
-                    String value = input.getText().toString().replaceAll("\\s+", " ").trim();
-                    if (value.isEmpty() || title == null) return;
-                    title.text = value;
-                    saveTitle();
-                })
-                .setNegativeButton("Huỷ", null).show();
+        closePanels();
+        video.pause();
+        titleText.setText(title.text);
+        syncTitle();
+        titlePanel.setVisibility(View.VISIBLE);
+    }
+
+    private void syncTitle() {
+        titleSize.setProgress(Math.round((title.size - .025f) / .00175f));
+        titleFade.setProgress(title.fade);
+        titleSpeed.setProgress(title.speed);
     }
 
     // ---------- Sửa câu ----------
@@ -796,6 +835,7 @@ public class MainActivity extends Activity {
     private void closePanels() {
         if (textPanel == null) return;
         textPanel.setVisibility(View.GONE);
+        titlePanel.setVisibility(View.GONE);
         blurPanel.setVisibility(View.GONE);
         box.setVisibility(View.GONE);
         ocrPanel.setVisibility(View.GONE);
@@ -1082,8 +1122,8 @@ public class MainActivity extends Activity {
             float[] style = {subtitle.cx, subtitle.cy, subtitle.size};
             exporting = Burner.start(this, source, rendering().getPath(), w, h, times, texts,
                     style, blurOn ? blurArea() : null, volume(),
-                    title.text.isEmpty() ? null : TitleView.render(title.text, title.size * h, w),
-                    new float[] {title.cx, title.cy}, title.bounce, error -> exportDone(error, target));
+                    title.text.isEmpty() ? null : TitleView.render(title.text, title.size * h, w, title.font, title.fade),
+                    new float[] {title.cx, title.cy}, title.bounce ? title.speed / 100f : 0, error -> exportDone(error, target));
             exportTarget = target;
             ui.post(exportTick);
         } catch (Exception e) {

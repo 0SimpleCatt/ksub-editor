@@ -33,7 +33,7 @@ import java.util.function.Consumer;
 final class Burner {
     static Transformer start(Context context, Uri video, String output, int width, int height,
             List<long[]> times, List<String> texts, float[] style, float[] blur, float volume,
-            Bitmap title, float[] at, boolean bounce, Consumer<Exception> done) {
+            Bitmap title, float[] at, float speed, Consumer<Exception> done) {
         int size = Math.max(10, Math.round(style[2] * height));
         int perLine = perLine(width, size);
         OverlaySettings settings = new OverlaySettings.Builder()
@@ -72,9 +72,9 @@ final class Burner {
             @Override
             public OverlaySettings getOverlaySettings(long timeUs) {
                 float x = at[0], y = at[1];
-                if (bounce) {
-                    x = Cues.bounce(x, title.getWidth() / 2f / width, TitleView.SPEED_X, timeUs / 1e6f);
-                    y = Cues.bounce(y, title.getHeight() / 2f / height, TitleView.SPEED_Y, timeUs / 1e6f);
+                if (speed > 0) {  // 0 = đứng yên
+                    x = Cues.bounce(x, title.getWidth() / 2f / width, TitleView.SPEED_X * speed, timeUs / 1e6f);
+                    y = Cues.bounce(y, title.getHeight() / 2f / height, TitleView.SPEED_Y * speed, timeUs / 1e6f);
                 }
                 return new OverlaySettings.Builder().setBackgroundFrameAnchor(2 * x - 1, 1 - 2 * y)
                         .setOverlayFrameAnchor(0f, 0f).build();

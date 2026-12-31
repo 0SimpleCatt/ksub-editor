@@ -5,13 +5,17 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.widget.VideoView;
 
 /** Tiêu đề trên video: kéo để dời, kéo nút tròn để phóng to, có thể nảy kiểu logo DVD. */
 final class TitleView extends android.view.View {
     static final float SPEED_X = .12f, SPEED_Y = .17f;  // phần khung hình mỗi giây
+    static final String[] FONTS = {"sans-serif", "sans-serif-black", "sans-serif-condensed", "serif", "monospace", "casual", "cursive"};
+    static final String[] FONT_NAMES = {"Thường", "Đậm", "Hẹp", "Có chân", "Đều", "Vui", "Viết tay"};
 
     private final VideoView video;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -21,6 +25,7 @@ final class TitleView extends android.view.View {
     String text = "";
     float cx, cy, size;
     boolean bounce, selected;
+    int font, fade, speed;  // fade: độ mờ 0..90, speed: % tốc độ nảy
     private Bitmap image;
     private String imageKey = "";
     private boolean resizing;
@@ -39,6 +44,11 @@ final class TitleView extends android.view.View {
             cy = Float.parseFloat(p[1]);
             size = Float.parseFloat(p[2]);
             bounce = p[3].equals("1");
+            if (p.length == 7) {  // bản cũ chỉ lưu 4 số
+                font = Integer.parseInt(p[4]);
+                fade = Integer.parseInt(p[5]);
+                speed = Integer.parseInt(p[6]);
+            }
             text = lines[1].trim();
         }
     }
@@ -48,15 +58,19 @@ final class TitleView extends android.view.View {
         cy = .2f;
         size = .07f;
         bounce = false;
+        font = 0;
+        fade = 0;
+        speed = 100;
         invalidate();
     }
 
-    String save() { return cx + " " + cy + " " + size + " " + (bounce ? 1 : 0) + "\n" + text; }
+    String save() { return cx + " " + cy + " " + size + " " + (bounce ? 1 : 0) + " " + font + " " + fade + " " + speed + "\n" + text; }
 
     /** Chữ trắng viền đen; dùng chung cho xem trước và xuất video. */
-    static Bitmap render(String text, float px, int frameWidth) {
+    static Bitmap render(String text, float px, int frameWidth, int font, int fade) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setTextSize(px);
+        p.setTypeface(Typeface.create(FONTS[font], Typeface.NORMAL));
         p.setTextAlign(Paint.Align.CENTER);
         p.setFakeBoldText(true);
         p.setStrokeWidth(px * .16f);
@@ -76,6 +90,8 @@ final class TitleView extends android.view.View {
             p.setColor(Color.WHITE);
             canvas.drawText(lines[i], out.getWidth() / 2f, y, p);
         }
+        // làm mờ cả chữ lẫn viền một lượt, tránh viền đen lộ qua chữ
+        canvas.drawColor(Color.argb(255 * (100 - fade) / 100, 0, 0, 0), PorterDuff.Mode.DST_IN);
         return out;
     }
 
@@ -84,16 +100,16 @@ final class TitleView extends android.view.View {
         shown.setEmpty();
         float w = video.getWidth(), h = video.getHeight();
         if (text.isEmpty() || w == 0 || h == 0) return;
-        String key = size + "|" + w + "|" + h + "|" + text;
+        String key = font + "|" + fade + "|" + size + "|" + w + "|" + h + "|" + text;
         if (!key.equals(imageKey)) {
-            image = render(text, size * h, (int) w);
+            image = render(text, size * h, (int) w, font, fade);
             imageKey = key;
         }
         float x = cx, y = cy;
         if (bounce) {
             float seconds = video.getCurrentPosition() / 1000f;
-            x = Cues.bounce(cx, image.getWidth() / 2f / w, SPEED_X, seconds);
-            y = Cues.bounce(cy, image.getHeight() / 2f / h, SPEED_Y, seconds);
+            x = Cues.bounce(cx, image.getWidth() / 2f / w, SPEED_X * speed / 100f, seconds);
+            y = Cues.bounce(cy, image.getHeight() / 2f / h, SPEED_Y * speed / 100f, seconds);
             if (video.isPlaying()) postInvalidateOnAnimation();
         }
         float left = video.getLeft() + x * w - image.getWidth() / 2f, top = video.getTop() + y * h - image.getHeight() / 2f;
