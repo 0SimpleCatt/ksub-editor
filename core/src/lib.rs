@@ -47,6 +47,14 @@ fn clean_edges(s: &str) -> &str {
         .trim()
 }
 
+/// "了" ở cuối câu hay bị đọc thành "7" khi đứng sau chữ Hán.
+fn fix_le(s: &str) -> String {
+    match s.strip_suffix('7') {
+        Some(head) if head.ends_with(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)) => format!("{head}了"),
+        _ => s.to_string(),
+    }
+}
+
 /// frames: (thời điểm ms, "chữ" hoặc "chữ\tđộ tin cậy"), cách đều nhau step_ms.
 /// Chữ của câu là bản được cộng điểm tin cậy nhiều nhất trong các khung.
 pub fn frames_to_cues(frames: &[(u64, &str)], step_ms: u64) -> Vec<Cue> {
@@ -55,7 +63,9 @@ pub fn frames_to_cues(frames: &[(u64, &str)], step_ms: u64) -> Vec<Cue> {
     for &(t, raw) in frames {
         let (text, score) = raw.split_once('\t').unwrap_or((raw, "1"));
         let (text, score) = (clean_edges(text.trim()), score.trim().parse().unwrap_or(1));
-        if !text.chars().any(char::is_alphanumeric) {
+        // shortcut: 1–2 chữ Latin đứng riêng coi là rác nền ("E", "ON"), nên câu "OK" thật cũng mất; phim có tiếng Anh thì phải xét thêm.
+        let latin_junk = text.len() <= 2 && text.bytes().all(|b| b.is_ascii_alphabetic());
+        if latin_junk || !text.chars().any(char::is_alphanumeric) {
             continue;
         }
         match cues.last_mut() {
@@ -90,6 +100,9 @@ pub fn frames_to_cues(frames: &[(u64, &str)], step_ms: u64) -> Vec<Cue> {
             }
             same
         });
+    }
+    for c in &mut cues {
+        c.text = fix_le(&c.text);
     }
     cues
 }
@@ -207,6 +220,13 @@ mod tests {
         let c = frames_to_cues(&f[..], 100);
         assert_eq!(c.len(), 1);
         assert_eq!((c[0].text.as_str(), c[0].end_ms), ("誓要带着兄弟们杀出一片天", 700));
+    }
+
+    #[test]
+    fn latin_junk_dropped_and_le_fixed() {
+        let c = frames_to_cues(&[(0, "ON\t61"), (500, "E\t64"), (1000, "对7\t99"), (2000, "编号17\t99")], 500);
+        let t: Vec<&str> = c.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(t, ["对了", "编号17"]);
     }
 
     #[test]
