@@ -38,8 +38,8 @@ final class Timeline extends View {
     }
 
     private static final int PEAK_MS = 50;
-    private static final float RULER = 24, VIDEO_TOP = 30, VIDEO_BOTTOM = 100, TEXT_TOP = 108, TEXT_BOTTOM = 158,
-            AUDIO_TOP = 166, AUDIO_BOTTOM = 216;  // đơn vị dp
+    private static final float RULER = 20, VIDEO_TOP = 22, VIDEO_BOTTOM = 56, TEXT_TOP = 60, TEXT_BOTTOM = 87,
+            AUDIO_TOP = 91, AUDIO_BOTTOM = 118;  // đơn vị dp
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint label = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final float density;
@@ -52,7 +52,7 @@ final class Timeline extends View {
     private List<String> texts = new ArrayList<>();
     private long duration;
     private int track, selected;
-    private float zoom = 64;             // dp mỗi giây
+    private float zoom = 32;             // dp mỗi giây
     private float shown;                 // vị trí đang vẽ (ms)
     private int lastPlayer = -1;
     private long lastPlayerAt;
@@ -69,7 +69,7 @@ final class Timeline extends View {
         super(context);
         this.listener = listener;
         density = context.getResources().getDisplayMetrics().density;
-        label.setTextSize(13 * density);
+        label.setTextSize(12 * density);
         label.setColor(0xFFFFFFFF);
         scroller = new OverScroller(context);
         gestures = new GestureDetector(context, new Gestures());
@@ -150,7 +150,7 @@ final class Timeline extends View {
 
         int[] steps = {1, 2, 5, 10, 15, 30, 60};
         int step = steps[steps.length - 1];
-        for (int s : steps) if (s * zoom >= 56) { step = s; break; }
+        for (int s : steps) if (s * zoom >= 48) { step = s; break; }
         paint.setColor(0xFF9AA0AD);
         paint.setTextSize(11 * d);
         long first = Math.max(0, (long) (shown - w / 2 / perMs()) / 1000 / step * step);
@@ -160,10 +160,11 @@ final class Timeline extends View {
         RectF video = row(x(0), VIDEO_TOP, x(duration), VIDEO_BOTTOM);
         box(canvas, video, 0xFF00E5FF);
         if (track == VIDEO) frame(canvas, video);
-        RectF cover = row(x(0) - 60 * d, VIDEO_TOP, x(0) - 8 * d, VIDEO_BOTTOM);
+        RectF cover = row(x(0) - 42 * d, VIDEO_TOP, x(0) - 7 * d, VIDEO_BOTTOM);
         box(canvas, cover, 0xFF2A2D36);
         paint.setColor(0xFFFFFFFF);
-        canvas.drawText("Ảnh bìa", cover.left + 4 * d, cover.centerY() + 4 * d, paint);
+        paint.setTextSize(9 * d);
+        canvas.drawText("Ảnh bìa", cover.left + 2 * d, cover.centerY() + 3 * d, paint);
 
         box(canvas, row(x(0), TEXT_TOP, x(duration), TEXT_BOTTOM), 0xFF353535);
         for (int i = 0; i < cues.size(); i++) {
@@ -173,7 +174,7 @@ final class Timeline extends View {
             RectF clip = row(left, TEXT_TOP, right, TEXT_BOTTOM);
             box(canvas, clip, 0xFFFF9800);
             CharSequence text = TextUtils.ellipsize(texts.get(i), label, Math.max(0, right - left - 10 * d), TextUtils.TruncateAt.END);
-            canvas.drawText(text, 0, text.length(), left + 5 * d, (TEXT_TOP + 30) * d, label);
+            canvas.drawText(text, 0, text.length(), left + 5 * d, (TEXT_TOP + 18) * d, label);
             if (track == TEXT && i == selected) {
                 box(canvas, row(left - 14 * d, TEXT_TOP, left, TEXT_BOTTOM), 0xFFFFFFFF);
                 box(canvas, row(right, TEXT_TOP, right + 14 * d, TEXT_BOTTOM), 0xFFFFFFFF);
@@ -320,7 +321,7 @@ final class Timeline extends View {
         public boolean onSingleTapUp(MotionEvent e) {
             float y = e.getY() / density, ms = msAt(e.getX());
             boolean inside = ms >= 0 && ms <= duration;
-            if (between(y, VIDEO_TOP, VIDEO_BOTTOM) && between(e.getX(), x(0) - 60 * density, x(0) - 8 * density)) listener.cover();
+            if (between(y, VIDEO_TOP, VIDEO_BOTTOM) && between(e.getX(), x(0) - 42 * density, x(0) - 7 * density)) listener.cover();
             else if (inside && between(y, VIDEO_TOP, VIDEO_BOTTOM)) listener.select(VIDEO, 0);
             else if (between(y, TEXT_TOP, TEXT_BOTTOM) && cueAt(e.getX()) >= 0) listener.select(TEXT, cueAt(e.getX()));
             else if (voiced && inside && between(y, AUDIO_TOP, AUDIO_BOTTOM)) listener.select(AUDIO, 0);

@@ -344,7 +344,8 @@ public class MainActivity extends Activity {
             controls.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 2));
             play = button("▶", () -> { if (video.isPlaying()) video.pause(); else video.start(); });
             style(play, Color.TRANSPARENT, TEXT);
-            play.setTextSize(22);
+            play.setTextSize(18);
+            play.setPadding(dp(14), 0, dp(14), 0);
             controls.addView(play);
             controls.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
             controls.addView(control(R.drawable.ic_undo, () -> step(undo, redo)));
@@ -355,7 +356,7 @@ public class MainActivity extends Activity {
                 closePanels();
                 editor.setVisibility(open ? View.VISIBLE : View.GONE);
             }));
-            screen.addView(controls);
+            screen.addView(controls, new LinearLayout.LayoutParams(-1, dp(36)));
             File voice = new File(dir, "voice.wav");
             timeline = new Timeline(this, voice.exists() ? Uri.fromFile(voice) : null, new Timeline.Listener() {
                 @Override public int position() { return video == null ? 0 : video.getCurrentPosition(); }
@@ -365,7 +366,7 @@ public class MainActivity extends Activity {
                 @Override public void change(int index, long start, long end) { changeCue(index, start, end); }
                 @Override public void cover() { saveCover(); }
             });
-            screen.addView(timeline, new LinearLayout.LayoutParams(-1, dp(230)));
+            screen.addView(timeline, new LinearLayout.LayoutParams(-1, dp(214)));
             editor.setVisibility(View.GONE);
         }
         screen.addView(editor, new LinearLayout.LayoutParams(-1, 0, 2));
@@ -480,7 +481,7 @@ public class MainActivity extends Activity {
         if (!name.equals("main")) {
             Button b = button("‹", () -> select(Timeline.NONE, 0));
             b.setTextSize(26);
-            menuRow.addView(b, new LinearLayout.LayoutParams(dp(44), dp(96)));
+            menuRow.addView(b, new LinearLayout.LayoutParams(dp(36), dp(70)));
         }
         switch (name) {
             case "main":
@@ -535,19 +536,22 @@ public class MainActivity extends Activity {
             else toast(video == null && stage == 1 ? "Cần dự án có video" : "Chưa làm xong, sẽ có ở đợt " + stage);
         });
         style(b, Color.TRANSPARENT, TEXT);
-        b.setTextSize(13);
+        b.setTextSize(11);
+        b.setMinWidth(dp(72));
+        b.setMaxWidth(dp(112));
         b.setGravity(Gravity.CENTER_HORIZONTAL);
         b.setPadding(dp(2), dp(8), dp(2), 0);
         b.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
         b.setCompoundDrawablePadding(dp(4));
         if (action == null) b.setAlpha(.4f);
-        menuRow.addView(b, new LinearLayout.LayoutParams(dp(96), dp(96)));
+        menuRow.addView(b, new LinearLayout.LayoutParams(-2, dp(70)));
     }
 
     private Button control(int icon, Runnable action) {
         Button b = button("", () -> { if (!busy) action.run(); });
         style(b, Color.TRANSPARENT, TEXT);
         b.setCompoundDrawablesWithIntrinsicBounds(icon, 0, 0, 0);
+        b.setPadding(dp(11), 0, dp(11), 0);
         return b;
     }
 
