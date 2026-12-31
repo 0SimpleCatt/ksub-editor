@@ -1,6 +1,9 @@
 package vn.ksub.editor;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.media.MediaPlayer;
 import android.widget.SeekBar;
 import java.util.function.IntConsumer;
@@ -86,6 +89,7 @@ public class MainActivity extends Activity {
     private List<long[]> times = new ArrayList<>();
     private List<String> texts = new ArrayList<>();
     private boolean busy;
+    private int notified;
     private int blurRequest;
     private MediaPlayer player;
     private boolean seeking;
@@ -169,7 +173,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (exporting != null) exporting.cancel();
+        if (exporting != null) {
+            exporting.cancel();
+            JobService.finish(this, "Đã dừng xuất video");
+        }
         super.onDestroy();
     }
 
@@ -1026,12 +1033,20 @@ public class MainActivity extends Activity {
         editor.setEnabled(false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         status.setText(message);
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+        notified = -1;
+        JobService.start(this, message);
     }
 
     private void progress(String what, int percent) {
         if (!busy || stop || status == null) return;
         status.setText(what + " " + percent + "%");
         bar.setProgress(percent);
+        if (percent != notified) {
+            notified = percent;
+            JobService.progress(this, what + " " + percent + "%", percent);
+        }
         bar.setVisibility(View.VISIBLE);
     }
 
@@ -1223,6 +1238,7 @@ public class MainActivity extends Activity {
 
     private void endJob(String message) {
         busy = false;
+        JobService.finish(this, message);
         if (stopButton != null) stopButton.setVisibility(View.GONE);
         if (bar != null) bar.setVisibility(View.GONE);
         if (editor != null) editor.setEnabled(true);
