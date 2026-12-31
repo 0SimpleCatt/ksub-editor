@@ -24,7 +24,9 @@ final class FrameReader {
         /** Trả false để dừng. */
         boolean running();
         boolean want(long ms);
-        void frame(long ms, Bitmap part) throws Exception;
+        void info(String line);
+        /** ms: mốc cần lấy; actual: giờ thật của khung nhận được. */
+        void frame(long ms, long actual, Bitmap part) throws Exception;
     }
 
     static void read(Context context, Uri video, float[] area, long stepMs, Sink sink) throws Exception {
@@ -57,6 +59,7 @@ final class FrameReader {
             codec.start();
             MediaCodec.BufferInfo out = new MediaCodec.BufferInfo();
             long first = Math.max(0, extractor.getSampleTime()), next = 0;
+            sink.info("video " + format + " xoay=" + rotation + " pts đầu=" + first + "us giải mã=" + codec.getName());
             boolean fed = false, done = false;
             int idle = 0;
             while (!done && sink.running()) {
@@ -89,7 +92,7 @@ final class FrameReader {
                                 part = crop(image, source, rotation);
                             }
                         }
-                        sink.frame(next, part);
+                        sink.frame(next, ms, part);
                     }
                     next += stepMs;
                 }

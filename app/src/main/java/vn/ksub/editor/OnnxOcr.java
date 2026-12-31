@@ -16,6 +16,8 @@ final class OnnxOcr implements AutoCloseable {
     private final OrtEnvironment env = OrtEnvironment.getEnvironment();
     private final OrtSession session;
     private final String[] chars;
+    String raw = "";  // chữ và độ tin cậy của lần đọc gần nhất, kể cả khi bị loại
+    float score;
 
     OnnxOcr(Context context) throws IOException, OrtException {
         try (InputStream in = context.getAssets().open("rec.onnx")) {
@@ -64,7 +66,9 @@ final class OnnxOcr implements AutoCloseable {
             }
             last = best;
         }
-        return count == 0 || total / count < 0.6f ? "" : text.toString().trim();
+        raw = text.toString().trim();
+        score = count == 0 ? 0 : total / count;
+        return score < 0.6f ? "" : raw;
     }
 
     @Override

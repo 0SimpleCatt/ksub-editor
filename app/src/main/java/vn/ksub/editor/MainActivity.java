@@ -25,6 +25,9 @@ import android.widget.HorizontalScrollView;
 import android.media.MediaMetadataRetriever;
 import android.graphics.Bitmap;
 import android.app.AlertDialog;
+import android.content.Context;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
@@ -139,6 +142,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Thread.UncaughtExceptionHandler system = Thread.getDefaultUncaughtExceptionHandler();
+        if (!(system instanceof Crash)) Thread.setDefaultUncaughtExceptionHandler(new Crash(getApplicationContext(), system));
         LinearLayout root = column();
         root.setFitsSystemWindows(true);
         root.setBackgroundColor(BACK);
@@ -275,6 +280,39 @@ public class MainActivity extends Activity {
         }));
         list.addView(button("Xoá key", () -> { prefs.edit().remove("key").apply(); showTab(2); }));
         list.addView(result);
+
+        list.addView(label("Nhật ký lỗi", 16));
+        String version = "Ksub " + BuildConfig.VERSION_NAME + ", " + Build.MANUFACTURER + " " + Build.MODEL
+                + ", Android " + Build.VERSION.RELEASE + "\n";
+        list.addView(button("Chép log", () -> {
+            ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                    .setPrimaryClip(ClipData.newPlainText("Ksub log", version + AppLog.read(this)));
+            toast("Đã chép log");
+        }));
+        list.addView(button("Chia sẻ log", () -> startActivity(Intent.createChooser(
+                new Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, version + AppLog.read(this)), "Gửi log"))));
+        list.addView(button("Xoá log", () -> { AppLog.clear(this); showTab(2); }));
+        String text = AppLog.read(this);
+        TextView tail = label(text.isEmpty() ? "(chưa có gì)" : text.substring(Math.max(0, text.length() - 3000)), 11);
+        tail.setTextIsSelectable(true);
+        list.addView(tail);
+    }
+
+    private static final class Crash implements Thread.UncaughtExceptionHandler {
+        private final Context context;
+        private final Thread.UncaughtExceptionHandler next;
+
+        Crash(Context context, Thread.UncaughtExceptionHandler next) {
+            this.context = context;
+            this.next = next;
+        }
+
+        @Override
+        public void uncaughtException(Thread thread, Throwable error) {
+            AppLog.add(context, "APP VĂNG: " + android.util.Log.getStackTraceString(error));
+            if (next != null) next.uncaughtException(thread, error);
+        }
     }
 
     // ---------- Dự án ----------
@@ -1020,19 +1058,30 @@ public class MainActivity extends Activity {
                     images.clear();
                     return null;
                 };
+                log("QUÉT " + (onnx ? "onnx" : "gemini " + model) + " vùng=" + box4 + " dài=" + duration
+                        + "ms đã có=" + have.size() + " khung");
+                String[] last = {""};
                 FrameReader.read(this, Uri.parse(uri), area, STEP_MS, new FrameReader.Sink() {
                     @Override public boolean running() { return !stop; }
                     @Override public boolean want(long ms) { return !have.contains(ms); }
-                    @Override public void frame(long ms, Bitmap part) throws Exception {
+                    @Override public void info(String line) { log(line); }
+                    @Override public void frame(long ms, long actual, Bitmap part) throws Exception {
                         at.add(ms);
                         images.add(part);
                         ui.post(() -> progress("Đang quét", (int) Math.min(100, 100 * ms / duration)));
                         if (images.size() == batch) flush.call();
+                        // Onnx: chỉ ghi khi chữ đổi cho log đỡ dài
+                        if (engine != null && !engine.raw.equals(last[0])) {
+                            last[0] = engine.raw;
+                            log("khung " + ms + " (thật " + actual + ") tin cậy " + Math.round(engine.score * 100)
+                                    + (engine.score < 0.6f ? " BỎ: " : ": ") + engine.raw);
+                        }
                     }
                 });
                 if (!stop) flush.call();
                 if (stop) throw new IOException("Đã dừng. Bấm Bắt đầu để quét tiếp");
                 String srt = framesToSrt(done.toString(), STEP_MS);
+                log("SRT sau quét:\n" + srt);
                 if (srt.isEmpty()) throw new IOException("Không thấy phụ đề trong khung đã chọn");
                 ui.post(() -> {
                     File current = new File(dir, "sub.srt");
@@ -1271,6 +1320,10 @@ public class MainActivity extends Activity {
                     blocks[index.get(i)] = lines[0] + "\n" + lines[1] + "\n" + vi.get(i);
                 }
                 String out = String.join("\n\n", blocks) + "\n\n";
+                StringBuilder pairs = new StringBuilder("DỊCH " + model + ":");
+                for (int i = 0; i < vi.size(); i++)
+                    pairs.append("\n#").append(index.get(i) + 1).append(' ').append(source.get(i)).append(" => ").append(vi.get(i));
+                log(pairs.toString());
                 ui.post(() -> {
                     endJob("Dịch xong");
                     // Activity có thể đã được tạo lại trong lúc dịch
@@ -1283,7 +1336,12 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private void log(String line) {
+        AppLog.add(this, line);
+    }
+
     private void endJob(String message) {
+        log(message);
         busy = false;
         JobService.finish(this, message);
         if (stopButton != null) stopButton.setVisibility(View.GONE);
