@@ -7,6 +7,9 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Environment;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -56,7 +59,7 @@ final class Updater {
     private static void download(Activity activity, String tag) {
         if (downloading) { toast(activity, "Đang tải rồi, đợi chút"); return; }
         DownloadManager manager = activity.getSystemService(DownloadManager.class);
-        long id;
+        final long id;
         try {
             // địa chỉ tự dựng từ repo cố định, không lấy link từ câu trả lời
             id = manager.enqueue(new DownloadManager.Request(Uri.parse(REPO + "releases/download/" + tag + "/ksub.apk"))
@@ -69,15 +72,38 @@ final class Updater {
             return;
         }
         downloading = true;
-        toast(activity, "Đang tải bản mới…");
+        ProgressBar bar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setIndeterminate(true);  // quay vòng cho tới khi biết dung lượng
+        TextView percent = new TextView(activity);
+        percent.setText("Đang kết nối…");
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(20 * activity.getResources().getDisplayMetrics().density);
+        body.setPadding(pad, pad / 2, pad, 0);
+        body.addView(bar);
+        body.addView(percent);
+        AlertDialog progress = new AlertDialog.Builder(activity).setTitle("Đang tải bản mới").setView(body)
+                .setCancelable(false)
+                .setPositiveButton("Chạy nền", null)
+                .setNegativeButton("Huỷ", (d, w) -> manager.remove(id))
+                .show();
         new Thread(() -> {
             int status = 0;
             try {
                 while (status != DownloadManager.STATUS_SUCCESSFUL && status != DownloadManager.STATUS_FAILED) {
-                    Thread.sleep(1000);
+                    Thread.sleep(300);
                     try (Cursor row = manager.query(new DownloadManager.Query().setFilterById(id))) {
                         if (row == null || !row.moveToFirst()) break;  // người dùng huỷ trong thông báo
                         status = row.getInt(row.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                        long got = row.getLong(row.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+                        long total = row.getLong(row.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+                        if (total > 0) activity.runOnUiThread(() -> {
+                            int done = (int) (100 * got / total);
+                            bar.setIndeterminate(false);
+                            bar.setProgress(done);
+                            percent.setText(done + "%  (" + got / 1_000_000 + "/" + total / 1_000_000 + " MB)");
+                        });
                     }
                 }
             } catch (InterruptedException ignored) {
@@ -86,7 +112,8 @@ final class Updater {
             }
             boolean ok = status == DownloadManager.STATUS_SUCCESSFUL;
             activity.runOnUiThread(() -> {
-                if (!ok) { toast(activity, "Tải bản mới không thành công"); return; }
+                if (!activity.isDestroyed()) progress.dismiss();
+                if (!ok) { toast(activity, "Chưa tải được bản mới"); return; }
                 try {
                     activity.startActivity(new Intent(Intent.ACTION_VIEW)
                             .setDataAndType(manager.getUriForDownloadedFile(id), "application/vnd.android.package-archive")
