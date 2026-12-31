@@ -8,8 +8,6 @@ import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Base64;
 import java.util.List;
 import java.util.function.IntConsumer;
 import org.json.JSONArray;
@@ -66,30 +64,6 @@ final class Gemini {
         return out;
     }
 
-    /** Đọc chữ trong từng ảnh; kết quả cùng thứ tự, "" nếu ảnh không có phụ đề. */
-    static List<String> ocr(String key, String model, List<byte[]> jpegs)
-            throws IOException, JSONException, InterruptedException {
-        JSONArray content = new JSONArray().put(new JSONObject().put("text",
-                "Mỗi ảnh là vùng phụ đề cắt từ một khung hình phim Trung Quốc. Chép nguyên văn chữ phụ đề, "
-                + "không dịch, không đoán. Ảnh không có phụ đề thì text rỗng. Trả về mảng {id, text}, đủ mọi id."));
-        for (int i = 0; i < jpegs.size(); i++) {
-            content.put(new JSONObject().put("text", "id " + i));
-            content.put(new JSONObject().put("inlineData", new JSONObject().put("mimeType", "image/jpeg")
-                    .put("data", Base64.getEncoder().encodeToString(jpegs.get(i)))));
-        }
-        JSONArray items = generate(key, model, new JSONObject()
-                .put("contents", new JSONArray().put(new JSONObject().put("role", "user").put("parts", content)))
-                .put("generationConfig", new JSONObject().put("responseMimeType", "application/json")));
-        String[] texts = new String[jpegs.size()];
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject item = items.getJSONObject(i);
-            int id = item.getInt("id");
-            if (id >= 0 && id < texts.length) texts[id] = item.optString("text").replaceAll("\\s+", " ").trim();
-        }
-        for (String t : texts) if (t == null) throw new IOException("Gemini bỏ sót ảnh, bấm Bắt đầu để chạy tiếp");
-        return Arrays.asList(texts);
-    }
-
     /** Gọi generateContent, chờ rồi thử lại khi quá hạn mức, trả về mảng JSON trong câu trả lời. */
     private static JSONArray generate(String key, String model, JSONObject body)
             throws IOException, JSONException, InterruptedException {
@@ -110,7 +84,7 @@ final class Gemini {
                 String m = String.valueOf(e.getMessage());
                 boolean slow = e instanceof SocketTimeoutException;
                 if (attempt >= 3 || !(slow || m.contains(" 429") || m.contains(" 500") || m.contains(" 503"))) {
-                    if (slow) throw new IOException("Gemini phản hồi quá lâu. Kiểm tra mạng hoặc chọn OCR ONNX");
+                    if (slow) throw new IOException("Gemini phản hồi quá lâu. Kiểm tra mạng rồi thử lại");
                     throw e;
                 }
                 Thread.sleep(15_000L << attempt);

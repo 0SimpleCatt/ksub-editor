@@ -7,8 +7,6 @@ import android.os.Build;
 import android.media.MediaPlayer;
 import android.widget.SeekBar;
 import java.util.function.IntConsumer;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.Typeface;
@@ -18,7 +16,6 @@ import androidx.media3.transformer.ProgressHolder;
 import android.widget.ProgressBar;
 import android.provider.DocumentsContract;
 import java.util.Set;
-import java.util.concurrent.Callable;
 import java.util.Locale;
 import java.util.HashSet;
 import android.widget.HorizontalScrollView;
@@ -71,10 +68,9 @@ public class MainActivity extends Activity {
     private static native String checkSrt(String input);
     private static native String framesToSrt(String tsv, int stepMs);
 
-    private static final int BATCH = 10;
 
     private static final int PICK_VIDEO = 1, OPEN_SRT = 2, SAVE_SRT = 3, SAVE_VIDEO = 4, SAVE_COVER = 5;
-    private static final int ACCENT = 0xFFFF7A9E;
+    private static final int ACCENT = 0xFF4FC3F7;
     private static final int BACK = 0xFF0F1014, CARD = 0xFF1E2028, TEXT = 0xFFF2F3F5, DIM = 0xFF9AA0AD;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -207,7 +203,7 @@ public class MainActivity extends Activity {
         tab = index;
         tabs.setVisibility(View.VISIBLE);
         for (int i = 0; i < tabs.getChildCount(); i++)
-            style((Button) tabs.getChildAt(i), i == index ? 0x33FF7A9E : Color.TRANSPARENT, i == index ? ACCENT : DIM);
+            style((Button) tabs.getChildAt(i), i == index ? 0x334FC3F7 : Color.TRANSPARENT, i == index ? ACCENT : DIM);
         LinearLayout list = column();
         list.setPadding(dp(16), dp(16), dp(16), dp(16));
         TextView title = label("Ksub Editor", 28);
@@ -256,6 +252,10 @@ public class MainActivity extends Activity {
         key.setHint("Dán key mới; để trống nếu giữ key cũ");
         key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         list.addView(key);
+        list.addView(button("Lấy API key (mở Google AI Studio)", () -> {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))); }
+            catch (android.content.ActivityNotFoundException e) { toast("Máy không có trình duyệt"); }
+        }));
         list.addView(label("Model", 16));
         EditText model = new EditText(this);
         model.setSingleLine();
@@ -436,18 +436,6 @@ public class MainActivity extends Activity {
         ocrPanel.setBackground(rounded(CARD));
         ocrPanel.setPadding(dp(12), dp(8), dp(12), dp(8));
         ocrPanel.addView(label("Kéo khung trên video cho vừa đúng MỘT dòng phụ đề.", 14));
-        RadioGroup engines = new RadioGroup(this);
-        String[] engineNames = {"Gemini API (cần mạng, tốn hạn mức)", "OCR ONNX (chạy trên máy, không tốn hạn mức)"};
-        SharedPreferences settings = getSharedPreferences("settings", MODE_PRIVATE);
-        for (int i = 0; i < engineNames.length; i++) {
-            RadioButton choice = new RadioButton(this);
-            choice.setId(i + 1);
-            choice.setText(engineNames[i]);
-            engines.addView(choice);
-        }
-        engines.check(settings.getBoolean("onnx", false) ? 2 : 1);
-        engines.setOnCheckedChangeListener((g, id) -> settings.edit().putBoolean("onnx", id == 2).apply());
-        ocrPanel.addView(engines);
         Button start = button("✂ Bắt đầu", this::startOcr);
         style(start, ACCENT, BACK);
         ocrPanel.addView(start, spaced(-1, 0));
@@ -1015,24 +1003,19 @@ public class MainActivity extends Activity {
 
     private void startOcr() {
         if (busy) return;
-        SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
-        if (!prefs.getBoolean("onnx", false) && prefs.getString("key", "").isEmpty()) { toast("Chưa có Gemini API Key (tab Hệ thống)"); return; }
         if (editor.getText().toString().trim().isEmpty()) { runOcr(); return; }
         new AlertDialog.Builder(this).setMessage("Phụ đề hiện tại sẽ được thay bằng kết quả quét. Tiếp tục?")
                 .setPositiveButton("Quét", (d, w) -> runOcr()).setNegativeButton("Huỷ", null).show();
     }
 
     private void runOcr() {
-        SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
-        String key = prefs.getString("key", ""), model = prefs.getString("model", Gemini.DEFAULT_MODEL);
-        boolean onnx = prefs.getBoolean("onnx", false);
         File dir = project;
         String uri = read(new File(dir, "video"));
         float[] area = box.region();
         String box4 = area[0] + " " + area[1] + " " + area[2] + " " + area[3];
         write(new File(dir, "region"), box4);
-        String region = box4 + (onnx ? " onnx8" : " gemini") + " v5";  // đổi engine thì quét lại từ đầu
-        // ocr.tsv giữ các khung đã đọc để lần sau chạy tiếp, không tốn hạn mức lại
+        String region = box4 + " onnx8 v5";  // đổi model thì đổi số để quét lại từ đầu
+        // ocr.tsv giữ các khung đã đọc để lần sau chạy tiếp
         File cache = new File(dir, "ocr.tsv");
         String old = read(cache);
         StringBuilder done = new StringBuilder(old.startsWith(region + "\n") ? old : region + "\n");
@@ -1042,38 +1025,17 @@ public class MainActivity extends Activity {
             MediaMetadataRetriever source = new MediaMetadataRetriever();
             OnnxOcr local = null;
             try {
-                if (onnx) local = new OnnxOcr(this);
+                local = new OnnxOcr(this);
                 source.setDataSource(this, Uri.parse(uri));
                 long duration = Long.parseLong(source.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
                 Set<Long> have = new HashSet<>();
                 String[] lines = done.toString().split("\n");
                 for (int i = 1; i < lines.length; i++) have.add(Long.parseLong(lines[i].split("\t", 2)[0]));
-                List<Long> at = new ArrayList<>();
-                List<Bitmap> images = new ArrayList<>();
-                int batch = onnx ? 1 : BATCH;
                 OnnxOcr engine = local;
-                Callable<Void> flush = () -> {
-                    if (images.isEmpty()) return null;
-                    List<String> read = new ArrayList<>();
-                    if (engine != null) {
-                        engine.read(images.get(0));
-                        read.add(engine.text());
-                    } else {
-                        List<byte[]> jpegs = new ArrayList<>();
-                        for (Bitmap image : images) jpegs.add(jpeg(image));
-                        read = Gemini.ocr(key, model, jpegs);
-                    }
-                    for (int i = 0; i < read.size(); i++) done.append(at.get(i)).append('\t').append(read.get(i)).append('\n');
-                    write(cache, done.toString());
-                    at.clear();
-                    images.clear();
-                    return null;
-                };
-                log("QUÉT " + (onnx ? "onnx" : "gemini " + model) + " vùng=" + box4 + " dài=" + duration
+                log("QUÉT onnx vùng=" + box4 + " dài=" + duration
                         + "ms đã có=" + have.size() + " khung");
                 String[] last = {""};
-                // Onnx chạy trên máy nên lấy khung dày hơn cho đúng giờ; Gemini giữ 500ms kẻo tốn hạn mức
-                int step = onnx ? 100 : 500;
+                int step = 100;
                 boolean[][] mask = {null};
                 long[] read = {0};  // mốc của lần đọc chữ gần nhất
                 FrameReader.read(this, Uri.parse(uri), area, step, new FrameReader.Sink() {
@@ -1082,24 +1044,22 @@ public class MainActivity extends Activity {
                     @Override public void info(String line) { log(line); }
                     @Override public void frame(long ms, long actual, Bitmap part) throws Exception {
                         ui.post(() -> progress("Đang quét", (int) Math.min(100, 100 * ms / duration)));
-                        if (engine != null) {
-                            // chữ chưa đổi thì dùng lại kết quả, khỏi đọc lại
-                            int[] pixels = new int[part.getWidth() * part.getHeight()];
-                            part.getPixels(pixels, 0, part.getWidth(), 0, 0, part.getWidth(), part.getHeight());
-                            boolean[] now = Cues.textMask(pixels, part.getWidth(), part.getHeight());
-                            int same = Cues.compare(mask[0], now);
-                            if ((same == 1 && ms - read[0] < 1000) || (same == 0 && ms - read[0] < 300)) {
-                                done.append(ms).append('\t').append(engine.text()).append('\n');
-                                return;
-                            }
+                        // chữ chưa đổi thì dùng lại kết quả, khỏi đọc lại
+                        int[] pixels = new int[part.getWidth() * part.getHeight()];
+                        part.getPixels(pixels, 0, part.getWidth(), 0, 0, part.getWidth(), part.getHeight());
+                        boolean[] now = Cues.textMask(pixels, part.getWidth(), part.getHeight());
+                        int same = Cues.compare(mask[0], now);
+                        boolean unchanged = (same == 1 && ms - read[0] < 1000) || (same == 0 && ms - read[0] < 300);
+                        if (!unchanged) {
                             mask[0] = now;
                             read[0] = ms;
+                            engine.read(part);
                         }
-                        at.add(ms);
-                        images.add(part);
-                        if (images.size() == batch) flush.call();
+                        done.append(ms).append('\t').append(engine.text()).append('\n');
+                        if (unchanged) return;
+                        write(cache, done.toString());
                         // Onnx: chỉ ghi khi chữ đổi cho log đỡ dài
-                        if (engine != null && !engine.raw.equals(last[0])) {
+                        if (!engine.raw.equals(last[0])) {
                             last[0] = engine.raw;
                             log("khung " + ms + " (thật " + actual + ") tin cậy " + Math.round(engine.score * 100)
                                     + (engine.score < 0.6f ? " BỎ: " : ": ") + engine.raw
@@ -1107,7 +1067,7 @@ public class MainActivity extends Activity {
                         }
                     }
                 });
-                if (!stop) flush.call();
+                write(cache, done.toString());
                 if (stop) throw new IOException("Đã dừng. Bấm Bắt đầu để quét tiếp");
                 String srt = framesToSrt(done.toString(), step);
                 log("SRT sau quét:\n" + srt);
@@ -1139,13 +1099,6 @@ public class MainActivity extends Activity {
         return Bitmap.createBitmap(frame, x, y, w, h);
     }
 
-    private static byte[] jpeg(Bitmap part) {
-        if (part.getWidth() > 640)
-            part = Bitmap.createScaledBitmap(part, 640, Math.max(1, part.getHeight() * 640 / part.getWidth()), true);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        part.compress(Bitmap.CompressFormat.JPEG, 85, out);
-        return out.toByteArray();
-    }
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
