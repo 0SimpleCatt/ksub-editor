@@ -45,6 +45,14 @@ final class Cues {
         return half + (p > span ? 2 * span - p : p);
     }
 
+    /** Đổi vùng {trái, trên, phải, dưới} trên hình đã xoay về toạ độ của khung gốc chưa xoay. */
+    static float[] unrotate(float[] a, int rotation) {
+        if (rotation == 90) return new float[] {a[1], 1 - a[2], a[3], 1 - a[0]};
+        if (rotation == 180) return new float[] {1 - a[2], 1 - a[3], 1 - a[0], 1 - a[1]};
+        if (rotation == 270) return new float[] {1 - a[3], a[0], 1 - a[1], a[2]};
+        return a;
+    }
+
     /** Khoảng mới của câu i khi kéo: mode 1 dời cả câu, 2 kéo đầu, 3 kéo đuôi; không đè câu bên cạnh. */
     static long[] drag(List<long[]> times, int i, int mode, long delta, long duration) {
         long start = times.get(i)[0], end = times.get(i)[1];

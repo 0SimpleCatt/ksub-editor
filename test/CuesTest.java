@@ -25,6 +25,10 @@ class CuesTest {
         check(Math.abs(Cues.bounce(.5f, .1f, .1f, 5) - .8f) < 1e-5);   // chạm mép phải rồi dội lại
         check(Math.abs(Cues.bounce(.5f, .1f, .1f, 16) - .5f) < 1e-5);  // hết một vòng
         check(Cues.bounce(.5f, .6f, .1f, 3) == .5f);
+        float[] low = {0, .75f, 1, 1};  // dải đáy của video dọc quay 90 độ nằm ở mép phải khung gốc
+        check(java.util.Arrays.equals(Cues.unrotate(low, 90), new float[] {.75f, 0, 1, 1}));
+        check(java.util.Arrays.equals(Cues.unrotate(low, 270), new float[] {0, 0, .25f, 1}));
+        check(java.util.Arrays.equals(Cues.unrotate(low, 180), new float[] {0, 0, 1, .25f}));
         System.out.println("Cues OK");
     }
 }

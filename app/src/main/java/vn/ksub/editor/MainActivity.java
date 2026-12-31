@@ -18,6 +18,7 @@ import androidx.media3.transformer.ProgressHolder;
 import android.widget.ProgressBar;
 import android.provider.DocumentsContract;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.Locale;
 import java.util.HashSet;
 import android.widget.HorizontalScrollView;
@@ -982,7 +983,7 @@ public class MainActivity extends Activity {
         float[] area = box.region();
         String box4 = area[0] + " " + area[1] + " " + area[2] + " " + area[3];
         write(new File(dir, "region"), box4);
-        String region = box4 + (onnx ? " onnx5" : " gemini");  // đổi engine thì quét lại từ đầu
+        String region = box4 + (onnx ? " onnx5" : " gemini") + " v2";  // đổi engine thì quét lại từ đầu
         // ocr.tsv giữ các khung đã đọc để lần sau chạy tiếp, không tốn hạn mức lại
         File cache = new File(dir, "ocr.tsv");
         String old = read(cache);
@@ -1002,28 +1003,34 @@ public class MainActivity extends Activity {
                 List<Long> at = new ArrayList<>();
                 List<Bitmap> images = new ArrayList<>();
                 int batch = onnx ? 1 : BATCH;
-                for (long t = 0; t < duration && !stop; t += STEP_MS) {
-                    if (!have.contains(t)) {
-                        Bitmap part = crop(source, t, area);
-                        if (part != null) { at.add(t); images.add(part); }
-                        long now = t;
-                        ui.post(() -> progress("Đang quét", (int) (100 * now / duration)));
+                OnnxOcr engine = local;
+                Callable<Void> flush = () -> {
+                    if (images.isEmpty()) return null;
+                    List<String> read = new ArrayList<>();
+                    if (engine != null) {
+                        read.add(engine.read(images.get(0)));
+                    } else {
+                        List<byte[]> jpegs = new ArrayList<>();
+                        for (Bitmap image : images) jpegs.add(jpeg(image));
+                        read = Gemini.ocr(key, model, jpegs);
                     }
-                    if (images.size() == batch || (t + STEP_MS >= duration && !images.isEmpty())) {
-                        List<String> read = new ArrayList<>();
-                        if (local != null) {
-                            read.add(local.read(images.get(0)));
-                        } else {
-                            List<byte[]> jpegs = new ArrayList<>();
-                            for (Bitmap image : images) jpegs.add(jpeg(image));
-                            read = Gemini.ocr(key, model, jpegs);
-                        }
-                        for (int i = 0; i < read.size(); i++) done.append(at.get(i)).append('\t').append(read.get(i)).append('\n');
-                        write(cache, done.toString());
-                        at.clear();
-                        images.clear();
+                    for (int i = 0; i < read.size(); i++) done.append(at.get(i)).append('\t').append(read.get(i)).append('\n');
+                    write(cache, done.toString());
+                    at.clear();
+                    images.clear();
+                    return null;
+                };
+                FrameReader.read(this, Uri.parse(uri), area, STEP_MS, new FrameReader.Sink() {
+                    @Override public boolean running() { return !stop; }
+                    @Override public boolean want(long ms) { return !have.contains(ms); }
+                    @Override public void frame(long ms, Bitmap part) throws Exception {
+                        at.add(ms);
+                        images.add(part);
+                        ui.post(() -> progress("Đang quét", (int) Math.min(100, 100 * ms / duration)));
+                        if (images.size() == batch) flush.call();
                     }
-                }
+                });
+                if (!stop) flush.call();
                 if (stop) throw new IOException("Đã dừng. Bấm Bắt đầu để quét tiếp");
                 String srt = framesToSrt(done.toString(), STEP_MS);
                 if (srt.isEmpty()) throw new IOException("Không thấy phụ đề trong khung đã chọn");
