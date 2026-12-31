@@ -321,6 +321,10 @@ public class MainActivity extends Activity {
         File dir = new File(new File(getFilesDir(), "projects"), String.valueOf(System.currentTimeMillis()));
         dir.mkdirs();
         write(new File(dir, "name"), name);
+        for (String setting : CARRIED) {  // dự án mới dùng lại chỉnh sửa lần trước
+            String value = read(new File(lastSettings(), setting));
+            if (!value.isEmpty()) write(new File(dir, setting), value);
+        }
         if (uri != null) write(new File(dir, "video"), uri.toString());
         return dir;
     }
@@ -512,6 +516,7 @@ public class MainActivity extends Activity {
             blurPanel.addView(button("Xoá vùng mờ", () -> {
                 blurOn = false;
                 new File(dir, "blur").delete();
+                new File(lastSettings(), "blur").delete();
                 closePanels();
             }), spaced(-1, 0));
             blurPanel.addView(button("Xong", this::closePanels), spaced(-1, 0));
@@ -611,6 +616,7 @@ public class MainActivity extends Activity {
                     closePanels();
                     title.text = "";
                     new File(project, "title").delete();
+                    new File(lastSettings(), "title").delete();
                     select(Timeline.NONE, 0);
                 }, 1);
                 item("Chuyển động", R.drawable.ic_motion, () -> {
@@ -1474,11 +1480,22 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final List<String> CARRIED = Arrays.asList("volume", "style", "blur", "title", "region");
+
+    private File lastSettings() {
+        File dir = new File(getFilesDir(), "last");
+        dir.mkdirs();
+        return dir;
+    }
+
     private void write(File file, String text) {
         try {
             File tmp = new File(file.getPath() + ".tmp");
             Files.write(tmp.toPath(), text.getBytes(StandardCharsets.UTF_8));
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            File last = lastSettings();
+            if (CARRIED.contains(file.getName()) && !last.equals(file.getParentFile()))
+                write(new File(last, file.getName()), text);
         } catch (IOException e) {
             toast("Không lưu được: " + e.getMessage());
         }
