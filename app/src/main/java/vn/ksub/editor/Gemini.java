@@ -21,7 +21,9 @@ final class Gemini {
     private static final String API = "https://generativelanguage.googleapis.com/v1beta/models/";
     // luôn gửi kèm prompt người dùng chọn, nếu không câu trả lời sẽ không ghép lại đúng câu được
     private static final String FORMAT = "Dịch phụ đề tiếng Trung sang tiếng Việt. "
-            + "Đầu vào là mảng {id, zh}. Trả về mảng JSON {id, vi}, đủ mọi id, không gộp hay tách câu.";
+            + "Đầu vào là mảng {id, zh}. Trả về mảng JSON {id, vi}, đủ mọi id, không gộp hay tách câu. "
+            + "Chữ Trung có thể do OCR đọc nhầm chữ gần giống hình (ví dụ 材长 là 村长) hoặc dính ký tự rác: "
+            + "dựa vào các câu xung quanh mà hiểu đúng.";
 
     static void test(String key, String model) throws IOException, JSONException {
         if (key.isEmpty()) throw new IOException("Chưa có API Key");

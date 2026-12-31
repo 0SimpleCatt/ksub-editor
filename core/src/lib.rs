@@ -40,6 +40,13 @@ fn without_junk(best: &str, votes: &[(String, u64)]) -> String {
     cut.into_iter().flatten().find(|c| votes.iter().any(|v| v.0 == *c)).unwrap_or(best).to_string()
 }
 
+/// Bỏ ký hiệu rác OCR đọc từ nền ở đầu câu và biểu tượng ở cuối; giữ ngoặc mở, dấu "…".
+fn clean_edges(s: &str) -> &str {
+    s.trim_start_matches(|c: char| !c.is_alphanumeric() && !"「《（“【(…\"".contains(c))
+        .trim_end_matches(|c: char| c >= '\u{1F300}')
+        .trim()
+}
+
 /// frames: (thời điểm ms, "chữ" hoặc "chữ\tđộ tin cậy"), cách đều nhau step_ms.
 /// Chữ của câu là bản được cộng điểm tin cậy nhiều nhất trong các khung.
 pub fn frames_to_cues(frames: &[(u64, &str)], step_ms: u64) -> Vec<Cue> {
@@ -47,7 +54,7 @@ pub fn frames_to_cues(frames: &[(u64, &str)], step_ms: u64) -> Vec<Cue> {
     let mut votes: Vec<(String, u64)> = Vec::new();
     for &(t, raw) in frames {
         let (text, score) = raw.split_once('\t').unwrap_or((raw, "1"));
-        let (text, score) = (text.trim(), score.trim().parse().unwrap_or(1));
+        let (text, score) = (clean_edges(text.trim()), score.trim().parse().unwrap_or(1));
         if !text.chars().any(char::is_alphanumeric) {
             continue;
         }
@@ -180,6 +187,14 @@ mod tests {
         assert_eq!(c[0].text, "我养大");
         let c = frames_to_cues(&[(0, "一个孩子\t95"), (100, "一个孩子\t95"), (200, "一个孩子\t90")], 100);
         assert_eq!(c[0].text, "一个孩子");
+    }
+
+    #[test]
+    fn edge_symbols_are_stripped() {
+        assert_eq!(clean_edges("/一个人"), "一个人");
+        assert_eq!(clean_edges("🔥前天😊"), "前天");
+        assert_eq!(clean_edges("」我们离不开你！"), "我们离不开你！");
+        assert_eq!(clean_edges("「好」"), "「好」");
     }
 
     #[test]
