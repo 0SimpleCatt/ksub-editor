@@ -27,8 +27,8 @@ jobs:
       - name: Tải model OCR
         run: |
           mkdir -p app/src/main/assets
-          curl -fsSL -o app/src/main/assets/rec.onnx https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile.onnx
-          echo "5825fc7ebf84ae7a412be049820b4d86d77620f204a041697b0494669b1742c5  app/src/main/assets/rec.onnx" | sha256sum -c
+          curl -fsSL -o app/src/main/assets/rec.onnx https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv6/rec/PP-OCRv6_rec_medium.onnx
+          echo "eef444829dbbe18d7fea59a3f6eb75647518d2b3a9568d27c92e42940204894b  app/src/main/assets/rec.onnx" | sha256sum -c
           grep -qa character app/src/main/assets/rec.onnx
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4

@@ -6,12 +6,15 @@ import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
 import android.content.Context;
 import android.graphics.Bitmap;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.FloatBuffer;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.Collections;
 
-/** Nhận chữ một dòng phụ đề bằng model PP-OCRv5 mobile (RapidOCR), chạy ngay trên máy. */
+/** Nhận chữ một dòng phụ đề bằng model PP-OCRv6 medium (RapidOCR), chạy ngay trên máy. */
 final class OnnxOcr implements AutoCloseable {
     private final OrtEnvironment env = OrtEnvironment.getEnvironment();
     private final OrtSession session;
@@ -21,9 +24,16 @@ final class OnnxOcr implements AutoCloseable {
     String cut = "";  // chữ điểm thấp bị bỏ ở hai mép, để ghi log
 
     OnnxOcr(Context context) throws IOException, OrtException {
-        try (InputStream in = context.getAssets().open("rec.onnx")) {
-            session = env.createSession(MainActivity.readAll(in, 30_000_000), new OrtSession.SessionOptions());
+        // Model ~77 MB: chép ra file một lần để onnxruntime tự đọc, không nạp qua bộ nhớ Java. Đổi model thì đổi tên file.
+        File model = new File(context.getNoBackupFilesDir(), "rec-v6m.onnx");
+        if (!model.exists()) {
+            File part = new File(model.getPath() + ".tmp");
+            try (InputStream in = context.getAssets().open("rec.onnx")) {
+                Files.copy(in, part.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+            if (!part.renameTo(model)) throw new IOException("Không chép được model OCR");
         }
+        session = env.createSession(model.getPath(), new OrtSession.SessionOptions());
         String list = session.getMetadata().getCustomMetadata().get("character");
         if (list == null) throw new IOException("Model OCR thiếu bảng ký tự");
         chars = list.split("\n");
