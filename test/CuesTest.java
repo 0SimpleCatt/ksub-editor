@@ -29,6 +29,12 @@ class CuesTest {
         check(java.util.Arrays.equals(Cues.unrotate(low, 90), new float[] {.75f, 0, 1, 1}));
         check(java.util.Arrays.equals(Cues.unrotate(low, 270), new float[] {0, 0, .25f, 1}));
         check(java.util.Arrays.equals(Cues.unrotate(low, 180), new float[] {0, 0, 1, .25f}));
+        check(Cues.snap(.51f) == .5f && Cues.snap(.6f) == .6f && Cues.snap(1.2f) == 1);
+        int[] dark = new int[90 * 30], words = new int[90 * 30];
+        for (int y = 0; y < 30; y++) for (int x = 0; x < 90; x++) words[y * 90 + x] = x % 12 < 4 ? 0xFFFFFFFF : 0xFF000000;
+        boolean[] a = Cues.textMask(words, 90, 30), none = Cues.textMask(dark, 90, 30);
+        check(Cues.compare(a, a.clone()) == 1 && Cues.compare(a, none) == -1 && Cues.compare(none, none.clone()) == 0);
+        check(Cues.compare(null, a) == -1);
         System.out.println("Cues OK");
     }
 }

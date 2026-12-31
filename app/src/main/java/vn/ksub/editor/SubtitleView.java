@@ -13,6 +13,8 @@ final class SubtitleView extends View {
     private final View video;
     private final Runnable changed;
     float cx = .5f, cy = .9f, size = .055f;  // tâm chữ và cỡ chữ theo tỉ lệ khung hình
+    private float rawX, rawY;  // vị trí theo ngón tay, trước khi hít vào giữa
+    private boolean dragging;
     boolean editing, selected;  // selected: vẽ khung quanh chữ
     private String text = "";
     private float halfWidth, halfHeight, lastX, lastY;
@@ -40,6 +42,7 @@ final class SubtitleView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         halfWidth = halfHeight = 0;
+        if (dragging) Guides.draw(canvas, paint, video, cx, cy);
         if (shown().isEmpty() || video.getHeight() == 0) return;
         float px = size * video.getHeight();
         paint.setTextSize(px);
@@ -74,11 +77,18 @@ final class SubtitleView extends View {
             float slack = 24 * getResources().getDisplayMetrics().density;
             if (halfWidth == 0 || Math.abs(dx) > halfWidth + slack || Math.abs(dy) > halfHeight + slack) return false;
             getParent().requestDisallowInterceptTouchEvent(true);
+            rawX = cx;
+            rawY = cy;
         } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
-            cx = Math.max(0, Math.min(1, cx + (e.getX() - lastX) / video.getWidth()));
-            cy = Math.max(0, Math.min(1, cy + (e.getY() - lastY) / video.getHeight()));
+            rawX += (e.getX() - lastX) / video.getWidth();
+            rawY += (e.getY() - lastY) / video.getHeight();
+            cx = Cues.snap(rawX);
+            cy = Cues.snap(rawY);
+            dragging = true;
             invalidate();
         } else {
+            dragging = false;
+            invalidate();
             changed.run();
         }
         lastX = e.getX();

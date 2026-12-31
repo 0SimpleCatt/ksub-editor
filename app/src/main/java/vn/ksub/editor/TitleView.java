@@ -28,7 +28,8 @@ final class TitleView extends android.view.View {
     int font, fade, speed;  // fade: độ mờ 0..90, speed: % tốc độ nảy
     private Bitmap image;
     private String imageKey = "";
-    private boolean resizing;
+    private boolean resizing, dragging;
+    private float rawX, rawY;
     private float lastX, lastY;
 
     TitleView(Context context, VideoView video, String saved, Runnable changed) {
@@ -99,6 +100,7 @@ final class TitleView extends android.view.View {
     protected void onDraw(Canvas canvas) {
         shown.setEmpty();
         float w = video.getWidth(), h = video.getHeight();
+        if (dragging) Guides.draw(canvas, paint, video, cx, cy);
         if (text.isEmpty() || w == 0 || h == 0) return;
         String key = font + "|" + fade + "|" + size + "|" + w + "|" + h + "|" + text;
         if (!key.equals(imageKey)) {
@@ -133,6 +135,8 @@ final class TitleView extends android.view.View {
             resizing = selected && Math.hypot(e.getX() - shown.right, e.getY() - shown.bottom) < 24 * density;
             if (!resizing && !shown.contains(e.getX(), e.getY())) return false;
             getParent().requestDisallowInterceptTouchEvent(true);
+            rawX = cx;
+            rawY = cy;
         } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
             if (resizing) {
                 // đang nảy thì tâm chữ không phải cx, cy
@@ -140,11 +144,16 @@ final class TitleView extends android.view.View {
                 double before = Math.max(1, Math.hypot(lastX - mx, lastY - my));
                 size = Math.max(.025f, Math.min(.2f, (float) (size * Math.hypot(e.getX() - mx, e.getY() - my) / before)));
             } else if (!bounce) {
-                cx = Math.max(0, Math.min(1, cx + (e.getX() - lastX) / w));
-                cy = Math.max(0, Math.min(1, cy + (e.getY() - lastY) / h));
+                rawX += (e.getX() - lastX) / w;
+                rawY += (e.getY() - lastY) / h;
+                cx = Cues.snap(rawX);
+                cy = Cues.snap(rawY);
+                dragging = true;
             }
             invalidate();
         } else {
+            dragging = false;
+            invalidate();
             changed.run();
         }
         lastX = e.getX();

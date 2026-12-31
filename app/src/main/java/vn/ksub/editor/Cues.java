@@ -45,6 +45,40 @@ final class Cues {
         return half + (p > span ? 2 * span - p : p);
     }
 
+    /** Hít vào giữa khung khi kéo gần tới. */
+    static float snap(float v) {
+        return Math.abs(v - .5f) < .025f ? .5f : Math.max(0, Math.min(1, v));
+    }
+
+    /** "Dấu vân tay" chữ trong vùng phụ đề: điểm rất sáng nằm sát viền rất tối. */
+    static boolean[] textMask(int[] argb, int w, int h) {
+        boolean[] mask = new boolean[((w + 2) / 3) * ((h + 2) / 3)];
+        int i = 0;
+        for (int y = 0; y < h; y += 3)
+            for (int x = 0; x < w; x += 3, i++)
+                mask[i] = light(argb[y * w + x]) > 200 && (light(argb[y * w + Math.max(0, x - 4)]) < 70
+                        || light(argb[y * w + Math.min(w - 1, x + 4)]) < 70
+                        || light(argb[Math.max(0, y - 4) * w + x]) < 70
+                        || light(argb[Math.min(h - 1, y + 4) * w + x]) < 70);
+        return mask;
+    }
+
+    private static int light(int p) {
+        return (((p >> 16) & 255) * 3 + ((p >> 8) & 255) * 6 + (p & 255)) / 10;
+    }
+
+    /** 1 = chắc chắn vẫn chữ cũ, -1 = chữ đã đổi, 0 = không đủ viền chữ để biết. */
+    static int compare(boolean[] a, boolean[] b) {
+        if (a == null || a.length != b.length) return -1;
+        int either = 0, differ = 0;
+        for (int i = 0; i < a.length; i++) {
+            if (a[i] || b[i]) either++;
+            if (a[i] != b[i]) differ++;
+        }
+        if (either < 30) return 0;
+        return differ < either * .2f ? 1 : -1;
+    }
+
     /** Đổi vùng {trái, trên, phải, dưới} trên hình đã xoay về toạ độ của khung gốc chưa xoay. */
     static float[] unrotate(float[] a, int rotation) {
         if (rotation == 90) return new float[] {a[1], 1 - a[2], a[3], 1 - a[0]};

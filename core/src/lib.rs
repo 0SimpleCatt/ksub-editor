@@ -25,20 +25,47 @@ fn difference(a: &str, b: &str) -> f32 {
     row[b.len()] as f32 / n.max(b.len()).max(1) as f32
 }
 
-/// frames: (thời điểm ms, chữ OCR đọc được trong khung phụ đề), cách đều nhau step_ms.
-// shortcut: giữ chữ của khung đầu tiên; nếu OCR hay sai thì chuyển sang chọn theo đa số.
+/// Bỏ dấu câu rồi so: gần giống, hoặc chỉ thừa vài chữ rác ở đầu/cuối.
+fn same_line(a: &str, b: &str) -> bool {
+    let clean = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let (a, b) = (clean(a), clean(b));
+    let (short, long) = if a.chars().count() <= b.chars().count() { (&a, &b) } else { (&b, &a) };
+    let n = short.chars().count();
+    difference(&a, &b) <= 0.25 || (n >= 4 && long.chars().count() - n <= 3 && long.contains(short.as_str()))
+}
+
+/// frames: (thời điểm ms, "chữ" hoặc "chữ\tđộ tin cậy"), cách đều nhau step_ms.
+/// Chữ của câu là bản được cộng điểm tin cậy nhiều nhất trong các khung.
 pub fn frames_to_cues(frames: &[(u64, &str)], step_ms: u64) -> Vec<Cue> {
     let mut cues: Vec<Cue> = Vec::new();
+    let mut votes: Vec<(String, u64)> = Vec::new();
     for &(t, raw) in frames {
-        let text = raw.trim();
-        if text.is_empty() {
+        let (text, score) = raw.split_once('\t').unwrap_or((raw, "1"));
+        let (text, score) = (text.trim(), score.trim().parse().unwrap_or(1));
+        if !text.chars().any(char::is_alphanumeric) {
             continue;
         }
         match cues.last_mut() {
-            // cùng một câu: chữ gần giống và không bị ngắt quãng
-            Some(c) if t <= c.end_ms + step_ms / 2 && difference(&c.text, text) <= 0.25 => c.end_ms = t + step_ms,
-            _ => cues.push(Cue { start_ms: t, end_ms: t + step_ms, text: text.to_string() }),
+            // cùng một câu: chữ gần giống và chỉ ngắt quãng rất ngắn
+            Some(c) if t <= c.end_ms + (step_ms / 2).max(300) && same_line(&c.text, text) => {
+                c.end_ms = t + step_ms;
+                match votes.iter_mut().find(|v| v.0 == text) {
+                    Some(v) => v.1 += score,
+                    None => votes.push((text.to_string(), score)),
+                }
+                if let Some(best) = votes.iter().max_by_key(|v| v.1) {
+                    c.text.clone_from(&best.0);
+                }
+            }
+            _ => {
+                votes = vec![(text.to_string(), score)];
+                cues.push(Cue { start_ms: t, end_ms: t + step_ms, text: text.to_string() });
+            }
         }
+    }
+    // lấy khung dày thì chữ chỉ loé dưới 0,3 giây là nhiễu lúc chuyển cảnh
+    if step_ms < 200 {
+        cues.retain(|c| c.end_ms - c.start_ms >= 300);
     }
     cues
 }
@@ -130,6 +157,15 @@ mod tests {
         let c = frames_to_cues(&f, 200);
         assert_eq!(c.len(), 3);
         assert_eq!((c[0].start_ms, c[0].end_ms), (0, 400));
+    }
+
+    #[test]
+    fn best_text_wins_and_blips_drop() {
+        let f = [(0, "了誓要杀出一片天\t94"), (100, "誓要杀出一片天\t96"), (200, "誓要杀出一片天\t90"),
+            (300, "誓要杀出一片天，人\t80"), (900, "菜\t70")];
+        let c = frames_to_cues(&f, 100);
+        assert_eq!(c.len(), 1);
+        assert_eq!((c[0].text.as_str(), c[0].end_ms), ("誓要杀出一片天", 400));
     }
 
     #[test]

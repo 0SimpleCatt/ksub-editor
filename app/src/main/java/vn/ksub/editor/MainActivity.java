@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
     private static native String checkSrt(String input);
     private static native String framesToSrt(String tsv, int stepMs);
 
-    private static final int STEP_MS = 500, BATCH = 10;
+    private static final int BATCH = 10;
 
     private static final int PICK_VIDEO = 1, OPEN_SRT = 2, SAVE_SRT = 3, SAVE_VIDEO = 4, SAVE_COVER = 5;
     private static final int ACCENT = 0xFFFF7A9E;
@@ -1021,7 +1021,7 @@ public class MainActivity extends Activity {
         float[] area = box.region();
         String box4 = area[0] + " " + area[1] + " " + area[2] + " " + area[3];
         write(new File(dir, "region"), box4);
-        String region = box4 + (onnx ? " onnx5" : " gemini") + " v2";  // đổi engine thì quét lại từ đầu
+        String region = box4 + (onnx ? " onnx5" : " gemini") + " v3";  // đổi engine thì quét lại từ đầu
         // ocr.tsv giữ các khung đã đọc để lần sau chạy tiếp, không tốn hạn mức lại
         File cache = new File(dir, "ocr.tsv");
         String old = read(cache);
@@ -1046,7 +1046,8 @@ public class MainActivity extends Activity {
                     if (images.isEmpty()) return null;
                     List<String> read = new ArrayList<>();
                     if (engine != null) {
-                        read.add(engine.read(images.get(0)));
+                        engine.read(images.get(0));
+                        read.add(engine.text());
                     } else {
                         List<byte[]> jpegs = new ArrayList<>();
                         for (Bitmap image : images) jpegs.add(jpeg(image));
@@ -1061,14 +1062,31 @@ public class MainActivity extends Activity {
                 log("QUÉT " + (onnx ? "onnx" : "gemini " + model) + " vùng=" + box4 + " dài=" + duration
                         + "ms đã có=" + have.size() + " khung");
                 String[] last = {""};
-                FrameReader.read(this, Uri.parse(uri), area, STEP_MS, new FrameReader.Sink() {
+                // Onnx chạy trên máy nên lấy khung dày hơn cho đúng giờ; Gemini giữ 500ms kẻo tốn hạn mức
+                int step = onnx ? 100 : 500;
+                boolean[][] mask = {null};
+                long[] read = {0};  // mốc của lần đọc chữ gần nhất
+                FrameReader.read(this, Uri.parse(uri), area, step, new FrameReader.Sink() {
                     @Override public boolean running() { return !stop; }
                     @Override public boolean want(long ms) { return !have.contains(ms); }
                     @Override public void info(String line) { log(line); }
                     @Override public void frame(long ms, long actual, Bitmap part) throws Exception {
+                        ui.post(() -> progress("Đang quét", (int) Math.min(100, 100 * ms / duration)));
+                        if (engine != null) {
+                            // chữ chưa đổi thì dùng lại kết quả, khỏi đọc lại
+                            int[] pixels = new int[part.getWidth() * part.getHeight()];
+                            part.getPixels(pixels, 0, part.getWidth(), 0, 0, part.getWidth(), part.getHeight());
+                            boolean[] now = Cues.textMask(pixels, part.getWidth(), part.getHeight());
+                            int same = Cues.compare(mask[0], now);
+                            if ((same == 1 && ms - read[0] < 1000) || (same == 0 && ms - read[0] < 300)) {
+                                done.append(ms).append('\t').append(engine.text()).append('\n');
+                                return;
+                            }
+                            mask[0] = now;
+                            read[0] = ms;
+                        }
                         at.add(ms);
                         images.add(part);
-                        ui.post(() -> progress("Đang quét", (int) Math.min(100, 100 * ms / duration)));
                         if (images.size() == batch) flush.call();
                         // Onnx: chỉ ghi khi chữ đổi cho log đỡ dài
                         if (engine != null && !engine.raw.equals(last[0])) {
@@ -1080,7 +1098,7 @@ public class MainActivity extends Activity {
                 });
                 if (!stop) flush.call();
                 if (stop) throw new IOException("Đã dừng. Bấm Bắt đầu để quét tiếp");
-                String srt = framesToSrt(done.toString(), STEP_MS);
+                String srt = framesToSrt(done.toString(), step);
                 log("SRT sau quét:\n" + srt);
                 if (srt.isEmpty()) throw new IOException("Không thấy phụ đề trong khung đã chọn");
                 ui.post(() -> {

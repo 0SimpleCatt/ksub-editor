@@ -28,8 +28,12 @@ final class OnnxOcr implements AutoCloseable {
         chars = list.split("\n");
     }
 
-    /** Trả về "" nếu không thấy chữ đủ rõ. */
-    String read(Bitmap line) throws OrtException {
+    /** Kết quả lần đọc gần nhất kèm độ tin cậy, "" nếu không thấy chữ đủ rõ. */
+    String text() {
+        return score < 0.6f || raw.isEmpty() ? "" : raw + "\t" + Math.round(score * 100);
+    }
+
+    void read(Bitmap line) throws OrtException {
         int height = 48;
         int width = Math.max(16, Math.min(2000, (int) Math.ceil(height * (double) line.getWidth() / line.getHeight())));
         int padded = Math.max(320, width);
@@ -46,12 +50,12 @@ final class OnnxOcr implements AutoCloseable {
         try (OnnxTensor input = OnnxTensor.createTensor(env, FloatBuffer.wrap(data), new long[] {1, 3, height, padded});
                 OrtSession.Result result = session.run(
                         Collections.singletonMap(session.getInputNames().iterator().next(), input))) {
-            return decode(((float[][][]) result.get(0).getValue())[0]);
+            decode(((float[][][]) result.get(0).getValue())[0]);
         }
     }
 
     /** Giải mã CTC: bỏ ký tự trống (0) và ký tự lặp liền nhau. */
-    private String decode(float[][] steps) {
+    private void decode(float[][] steps) {
         StringBuilder text = new StringBuilder();
         float total = 0;
         int count = 0, last = 0;
@@ -68,7 +72,6 @@ final class OnnxOcr implements AutoCloseable {
         }
         raw = text.toString().trim();
         score = count == 0 ? 0 : total / count;
-        return score < 0.6f ? "" : raw;
     }
 
     @Override
