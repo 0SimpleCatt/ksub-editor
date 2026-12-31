@@ -1,0 +1,138 @@
+package vn.ksub.editor;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.view.MotionEvent;
+import android.widget.VideoView;
+
+/** Tiêu đề trên video: kéo để dời, kéo nút tròn để phóng to, có thể nảy kiểu logo DVD. */
+final class TitleView extends android.view.View {
+    static final float SPEED_X = .12f, SPEED_Y = .17f;  // phần khung hình mỗi giây
+
+    private final VideoView video;
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final float density;
+    private final Runnable changed;
+    private final RectF shown = new RectF();
+    String text = "";
+    float cx, cy, size;
+    boolean bounce, selected;
+    private Bitmap image;
+    private String imageKey = "";
+    private boolean resizing;
+    private float lastX, lastY;
+
+    TitleView(Context context, VideoView video, String saved, Runnable changed) {
+        super(context);
+        this.video = video;
+        this.changed = changed;
+        density = context.getResources().getDisplayMetrics().density;
+        reset();
+        String[] lines = saved.split("\n", 2);
+        if (lines.length == 2) {
+            String[] p = lines[0].split(" ");
+            cx = Float.parseFloat(p[0]);
+            cy = Float.parseFloat(p[1]);
+            size = Float.parseFloat(p[2]);
+            bounce = p[3].equals("1");
+            text = lines[1].trim();
+        }
+    }
+
+    void reset() {
+        cx = .5f;
+        cy = .2f;
+        size = .07f;
+        bounce = false;
+        invalidate();
+    }
+
+    String save() { return cx + " " + cy + " " + size + " " + (bounce ? 1 : 0) + "\n" + text; }
+
+    /** Chữ trắng viền đen; dùng chung cho xem trước và xuất video. */
+    static Bitmap render(String text, float px, int frameWidth) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setTextSize(px);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setFakeBoldText(true);
+        p.setStrokeWidth(px * .16f);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        String[] lines = Burner.wrap(text, Burner.perLine(frameWidth, px)).split("\n");
+        float width = 1;
+        for (String line : lines) width = Math.max(width, p.measureText(line));
+        float height = lines.length * p.getFontSpacing();
+        Bitmap out = Bitmap.createBitmap((int) Math.ceil(width + px * .2f), (int) Math.ceil(height + px * .2f), Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        for (int i = 0; i < lines.length; i++) {
+            float y = px * .1f + i * p.getFontSpacing() - p.ascent();
+            p.setStyle(Paint.Style.STROKE);
+            p.setColor(Color.BLACK);
+            canvas.drawText(lines[i], out.getWidth() / 2f, y, p);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.WHITE);
+            canvas.drawText(lines[i], out.getWidth() / 2f, y, p);
+        }
+        return out;
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        shown.setEmpty();
+        float w = video.getWidth(), h = video.getHeight();
+        if (text.isEmpty() || w == 0 || h == 0) return;
+        String key = size + "|" + w + "|" + h + "|" + text;
+        if (!key.equals(imageKey)) {
+            image = render(text, size * h, (int) w);
+            imageKey = key;
+        }
+        float x = cx, y = cy;
+        if (bounce) {
+            float seconds = video.getCurrentPosition() / 1000f;
+            x = Cues.bounce(cx, image.getWidth() / 2f / w, SPEED_X, seconds);
+            y = Cues.bounce(cy, image.getHeight() / 2f / h, SPEED_Y, seconds);
+            if (video.isPlaying()) postInvalidateOnAnimation();
+        }
+        float left = video.getLeft() + x * w - image.getWidth() / 2f, top = video.getTop() + y * h - image.getHeight() / 2f;
+        shown.set(left, top, left + image.getWidth(), top + image.getHeight());
+        canvas.drawBitmap(image, left, top, null);
+        if (selected) {
+            paint.setColor(0xFF00E5FF);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2 * density);
+            canvas.drawRect(shown, paint);
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(shown.right, shown.bottom, 9 * density, paint);
+        }
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        float w = video.getWidth(), h = video.getHeight();
+        float centerX = video.getLeft() + cx * w, centerY = video.getTop() + cy * h;
+        if (e.getAction() == MotionEvent.ACTION_DOWN) {
+            resizing = selected && Math.hypot(e.getX() - shown.right, e.getY() - shown.bottom) < 24 * density;
+            if (!resizing && !shown.contains(e.getX(), e.getY())) return false;
+            getParent().requestDisallowInterceptTouchEvent(true);
+        } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
+            if (resizing) {
+                // đang nảy thì tâm chữ không phải cx, cy
+                float mx = bounce ? shown.centerX() : centerX, my = bounce ? shown.centerY() : centerY;
+                double before = Math.max(1, Math.hypot(lastX - mx, lastY - my));
+                size = Math.max(.025f, Math.min(.2f, (float) (size * Math.hypot(e.getX() - mx, e.getY() - my) / before)));
+            } else if (!bounce) {
+                cx = Math.max(0, Math.min(1, cx + (e.getX() - lastX) / w));
+                cy = Math.max(0, Math.min(1, cy + (e.getY() - lastY) / h));
+            }
+            invalidate();
+        } else {
+            changed.run();
+        }
+        lastX = e.getX();
+        lastY = e.getY();
+        return true;
+    }
+}

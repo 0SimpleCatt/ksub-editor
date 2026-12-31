@@ -37,6 +37,14 @@ final class Cues {
         return true;
     }
 
+    /** Toạ độ tâm (0..1) của vật nảy giữa hai mép: xuất phát tại start, nửa bề rộng half. */
+    static float bounce(float start, float half, float speed, float seconds) {
+        float span = 1 - 2 * half;
+        if (span <= 0) return .5f;
+        float p = (Math.max(0, Math.min(span, start - half)) + speed * seconds) % (2 * span);
+        return half + (p > span ? 2 * span - p : p);
+    }
+
     /** Khoảng mới của câu i khi kéo: mode 1 dời cả câu, 2 kéo đầu, 3 kéo đuôi; không đè câu bên cạnh. */
     static long[] drag(List<long[]> times, int i, int mode, long delta, long duration) {
         long start = times.get(i)[0], end = times.get(i)[1];

@@ -1,6 +1,7 @@
 package vn.ksub.editor;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.text.SpannableString;
@@ -13,6 +14,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.common.audio.ChannelMixingAudioProcessor;
 import androidx.media3.common.audio.ChannelMixingMatrix;
+import androidx.media3.effect.BitmapOverlay;
 import androidx.media3.effect.OverlayEffect;
 import androidx.media3.effect.OverlaySettings;
 import androidx.media3.effect.TextOverlay;
@@ -30,7 +32,8 @@ import java.util.function.Consumer;
 /** Ghi phụ đề lên hình bằng bộ mã hoá của máy. Phải gọi từ luồng giao diện. */
 final class Burner {
     static Transformer start(Context context, Uri video, String output, int width, int height,
-            List<long[]> times, List<String> texts, float[] style, float[] blur, float volume, Consumer<Exception> done) {
+            List<long[]> times, List<String> texts, float[] style, float[] blur, float volume,
+            Bitmap title, float[] at, boolean bounce, Consumer<Exception> done) {
         int size = Math.max(10, Math.round(style[2] * height));
         int perLine = perLine(width, size);
         OverlaySettings settings = new OverlaySettings.Builder()
@@ -60,7 +63,24 @@ final class Burner {
         };
         ImmutableList.Builder<Effect> video_ = ImmutableList.builder();
         if (blur != null) video_.add(new BlurEffect(blur));  // làm mờ trước để chữ Việt nằm đè lên
-        video_.add(new OverlayEffect(ImmutableList.<TextureOverlay>of(overlay)));
+        ImmutableList.Builder<TextureOverlay> layers = ImmutableList.builder();
+        layers.add(overlay);
+        if (title != null) layers.add(new BitmapOverlay() {
+            @Override
+            public Bitmap getBitmap(long timeUs) { return title; }
+
+            @Override
+            public OverlaySettings getOverlaySettings(long timeUs) {
+                float x = at[0], y = at[1];
+                if (bounce) {
+                    x = Cues.bounce(x, title.getWidth() / 2f / width, TitleView.SPEED_X, timeUs / 1e6f);
+                    y = Cues.bounce(y, title.getHeight() / 2f / height, TitleView.SPEED_Y, timeUs / 1e6f);
+                }
+                return new OverlaySettings.Builder().setBackgroundFrameAnchor(2 * x - 1, 1 - 2 * y)
+                        .setOverlayFrameAnchor(0f, 0f).build();
+            }
+        });
+        video_.add(new OverlayEffect(layers.build()));
         ImmutableList.Builder<AudioProcessor> audio = ImmutableList.builder();
         if (volume > 0 && volume < 1) {
             ChannelMixingAudioProcessor mixer = new ChannelMixingAudioProcessor();

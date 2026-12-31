@@ -21,6 +21,10 @@ class CuesTest {
         check(Cues.drag(t, 2, 1, 9999, 10000)[1] == 10000);
         check(Cues.drag(t, 2, 2, 9999, 10000)[0] == 6800);
         check(Cues.drag(t, 1, 3, 9999, 10000)[1] == 5000);
+        check(Math.abs(Cues.bounce(.5f, .1f, .1f, 0) - .5f) < 1e-5);
+        check(Math.abs(Cues.bounce(.5f, .1f, .1f, 5) - .8f) < 1e-5);   // chạm mép phải rồi dội lại
+        check(Math.abs(Cues.bounce(.5f, .1f, .1f, 16) - .5f) < 1e-5);  // hết một vòng
+        check(Cues.bounce(.5f, .6f, .1f, 3) == .5f);
         System.out.println("Cues OK");
     }
 }

@@ -78,6 +78,7 @@ public class MainActivity extends Activity {
     private VideoView video;
     private TextView status;
     private SubtitleView subtitle;
+    private TitleView title;
     private RegionBox blurBox;
     private LinearLayout textPanel, blurPanel;
     private SeekBar sizeBar, blurBar;
@@ -117,6 +118,7 @@ public class MainActivity extends Activity {
             subtitle.selected = track == Timeline.TEXT && selected < times.size()
                     && t >= times.get(selected)[0] && t < times.get(selected)[1];
             subtitle.setText(now);
+            title.invalidate();
             boolean panel = editor.getVisibility() == View.VISIBLE || textPanel.getVisibility() == View.VISIBLE
                     || blurPanel.getVisibility() == View.VISIBLE || ocrPanel.getVisibility() == View.VISIBLE;
             timeline.setVisibility(panel ? View.GONE : View.VISIBLE);
@@ -333,6 +335,8 @@ public class MainActivity extends Activity {
             subtitle = new SubtitleView(this, video, read(new File(dir, "style")),
                     () -> write(new File(dir, "style"), subtitle.save()));
             stage.addView(subtitle, new FrameLayout.LayoutParams(-1, -1));
+            title = new TitleView(this, video, read(new File(dir, "title")), this::saveTitle);
+            stage.addView(title, new FrameLayout.LayoutParams(-1, -1));
             box = new RegionBox(this, video, read(new File(dir, "region")), ACCENT);
             box.setVisibility(View.GONE);
             stage.addView(box, new FrameLayout.LayoutParams(-1, -1));
@@ -475,6 +479,10 @@ public class MainActivity extends Activity {
 
     private void showMenu(String name) {
         menu = name;
+        if (title != null) {
+            title.selected = name.equals("title");
+            title.invalidate();
+        }
         menuRow.removeAllViews();
         boolean film = video != null;
         Runnable all = () -> translate(-1);
@@ -488,7 +496,7 @@ public class MainActivity extends Activity {
                 item("Tạo Phụ Đề", R.drawable.ic_scan, film ? () -> showOcr(true) : null, 1);
                 item("Phụ Đề", R.drawable.ic_subtitle, () -> { closePanels(); showMenu("sub"); }, 1);
                 item("Âm Thanh", R.drawable.ic_music, () -> { closePanels(); showMenu("sound"); }, 1);
-                item("Tiêu đề", R.drawable.ic_title, null, 2);
+                item("Tiêu đề", R.drawable.ic_title, film ? this::openTitle : null, 1);
                 item("Làm mờ", R.drawable.ic_blur, film ? this::openBlur : null, 2);
                 break;
             case "sub":
@@ -513,6 +521,21 @@ public class MainActivity extends Activity {
                 item("Dịch", R.drawable.ic_translate, () -> translate(selected), 1);
                 item("Chuyển Văn Bản Thành Giọng Nói", R.drawable.ic_voice, null, 3);
                 item("Thay Thế", R.drawable.ic_replace, this::replaceAll, 1);
+                break;
+            case "title":
+                item("Sửa", R.drawable.ic_edit, this::editTitle, 1);
+                item("Xóa", R.drawable.ic_delete, () -> {
+                    title.text = "";
+                    new File(project, "title").delete();
+                    select(Timeline.NONE, 0);
+                }, 1);
+                item("Chuyển động", R.drawable.ic_motion, () -> {
+                    title.bounce = !title.bounce;
+                    saveTitle();
+                    if (title.bounce) video.start();
+                    toast(title.bounce ? "Tiêu đề đang nảy. Bấm lần nữa để dừng" : "Đã tắt chuyển động");
+                }, 1);
+                item("Mặc định", R.drawable.ic_pin, () -> { title.reset(); saveTitle(); }, 1);
                 break;
             case "video":
                 item("Âm lượng", R.drawable.ic_volume, this::openVolume, 1);
@@ -566,6 +589,38 @@ public class MainActivity extends Activity {
 
     private boolean textSelected() {
         return track == Timeline.TEXT && selected < times.size();
+    }
+
+    // ---------- Tiêu đề ----------
+
+    private void openTitle() {
+        closePanels();
+        editor.setVisibility(View.GONE);
+        track = Timeline.NONE;
+        if (title.text.isEmpty()) {
+            title.reset();
+            title.text = "Tiêu đề";
+            saveTitle();
+        }
+        showMenu("title");
+    }
+
+    private void saveTitle() {
+        if (project != null && !title.text.isEmpty()) write(new File(project, "title"), title.save());
+        title.invalidate();
+    }
+
+    private void editTitle() {
+        EditText input = new EditText(this);
+        input.setText(title.text);
+        new AlertDialog.Builder(this).setTitle("Sửa tiêu đề").setView(input)
+                .setPositiveButton("Lưu", (d, w) -> {
+                    String value = input.getText().toString().replaceAll("\\s+", " ").trim();
+                    if (value.isEmpty() || title == null) return;
+                    title.text = value;
+                    saveTitle();
+                })
+                .setNegativeButton("Huỷ", null).show();
     }
 
     // ---------- Sửa câu ----------
@@ -1011,7 +1066,9 @@ public class MainActivity extends Activity {
             begin("Đang xuất video 0%");
             float[] style = {subtitle.cx, subtitle.cy, subtitle.size};
             exporting = Burner.start(this, source, rendering().getPath(), w, h, times, texts,
-                    style, blurOn ? blurArea() : null, volume(), error -> exportDone(error, target));
+                    style, blurOn ? blurArea() : null, volume(),
+                    title.text.isEmpty() ? null : TitleView.render(title.text, title.size * h, w),
+                    new float[] {title.cx, title.cy}, title.bounce, error -> exportDone(error, target));
             exportTarget = target;
             ui.post(exportTick);
         } catch (Exception e) {
@@ -1072,6 +1129,7 @@ public class MainActivity extends Activity {
         timeline = null;
         box = null;
         blurBox = null;
+        title = null;
         textPanel = null;
         editor = null;
         project = null;
