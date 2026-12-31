@@ -33,8 +33,8 @@ final class Gemini {
     static List<String> translate(String key, String model, String style, List<String> source, IntConsumer progress)
             throws IOException, JSONException, InterruptedException {
         List<String> result = new ArrayList<>();
-        for (int from = 0; from < source.size(); from += 25) {
-            int to = Math.min(from + 25, source.size());
+        for (int from = 0; from < source.size(); from += 50) {
+            int to = Math.min(from + 50, source.size());
             result.addAll(batch(key, model, style, source.subList(from, to)));
             progress.accept(to);
         }
