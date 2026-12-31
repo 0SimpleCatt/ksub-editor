@@ -11,7 +11,7 @@ import java.io.InputStream;
 import java.nio.FloatBuffer;
 import java.util.Collections;
 
-/** Nhận chữ một dòng phụ đề bằng model PP-OCRv4 (RapidOCR), chạy ngay trên máy. */
+/** Nhận chữ một dòng phụ đề bằng model PP-OCRv5 mobile (RapidOCR), chạy ngay trên máy. */
 final class OnnxOcr implements AutoCloseable {
     private final OrtEnvironment env = OrtEnvironment.getEnvironment();
     private final OrtSession session;
