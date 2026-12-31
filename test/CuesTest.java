@@ -37,6 +37,11 @@ class CuesTest {
         check(Cues.compare(null, a) == -1);
         List<String[]> p = Cues.prompts("# x\n---\n## 1. Prompt dịch phim tu tiên\n\nNội dung A\n\n*===*\n\n## 2. Prompt dịch phim drama\nB\n");
         check(p.size() == 2 && p.get(0)[0].equals("Phim tu tiên") && p.get(0)[1].equals("Nội dung A") && p.get(1)[1].equals("B"));
+        boolean[] band = new boolean[10 * 40];  // chữ ở hàng 20..29, một vệt nhiễu ở hàng 2
+        for (int y = 20; y < 30; y++) for (int x = 0; x < 6; x++) band[y * 10 + x] = true;
+        for (int x = 0; x < 4; x++) band[2 * 10 + x] = true;
+        check(java.util.Arrays.equals(Cues.textRows(band, 10), new int[] {18, 32}));
+        check(Cues.textRows(new boolean[400], 10) == null);
         System.out.println("Cues OK");
     }
 }

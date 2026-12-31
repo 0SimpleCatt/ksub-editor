@@ -34,6 +34,7 @@ final class OnnxOcr implements AutoCloseable {
     }
 
     void read(Bitmap line) throws OrtException {
+        line = tighten(line);
         int height = 48;
         int width = Math.max(16, Math.min(2000, (int) Math.ceil(height * (double) line.getWidth() / line.getHeight())));
         int padded = Math.max(320, width);
@@ -52,6 +53,16 @@ final class OnnxOcr implements AutoCloseable {
                         Collections.singletonMap(session.getInputNames().iterator().next(), input))) {
             decode(((float[][][]) result.get(0).getValue())[0]);
         }
+    }
+
+    private static Bitmap tighten(Bitmap part) {
+        int w = part.getWidth(), h = part.getHeight();
+        int[] pixels = new int[w * h];
+        part.getPixels(pixels, 0, w, 0, 0, w, h);
+        int[] rows = Cues.textRows(Cues.textMask(pixels, w, h), (w + 2) / 3);
+        if (rows == null) return part;  // không thấy rõ viền chữ thì giữ nguyên
+        int top = rows[0] * 3;
+        return Bitmap.createBitmap(part, 0, top, w, Math.min(h, rows[1] * 3) - top);
     }
 
     /** Giải mã CTC: bỏ ký tự trống (0) và ký tự lặp liền nhau. */

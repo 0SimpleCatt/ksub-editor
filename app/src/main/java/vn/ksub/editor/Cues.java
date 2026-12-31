@@ -81,6 +81,37 @@ final class Cues {
         return (((p >> 16) & 255) * 3 + ((p >> 8) & 255) * 6 + (p & 255)) / 10;
     }
 
+    /**
+     * Tìm dải hàng có chữ trong mask (cols điểm một hàng). Trả về {hàng đầu, hàng sau cuối} đã chừa lề,
+     * hoặc null nếu không rõ. Khung quét cao hơn chữ nhiều thì model đọc ra chữ rác nên phải cắt sát.
+     */
+    static int[] textRows(boolean[] mask, int cols) {
+        int rows = mask.length / cols, peak = 0;
+        int[] count = new int[rows];
+        for (int i = 0; i < rows * cols; i++)
+            if (mask[i]) peak = Math.max(peak, ++count[i / cols]);
+        int min = Math.max(3, peak / 5), start = -1, last = -1, sum = 0, best = 0;
+        int[] found = null;
+        for (int y = 0; y <= rows; y++) {
+            boolean on = y < rows && count[y] >= min;
+            if (start >= 0 && (y == rows || on && y - last > 3)) {  // hết một dải
+                if (sum > best && last - start >= 3) {
+                    best = sum;
+                    found = new int[] {start, last + 1};
+                }
+                start = -1;
+            }
+            if (on) {
+                if (start < 0) { start = y; sum = 0; }
+                last = y;
+                sum += count[y];
+            }
+        }
+        if (found == null) return null;
+        int pad = Math.max(2, (found[1] - found[0]) / 4);
+        return new int[] {Math.max(0, found[0] - pad), Math.min(rows, found[1] + pad)};
+    }
+
     /** 1 = chắc chắn vẫn chữ cũ, -1 = chữ đã đổi, 0 = không đủ viền chữ để biết. */
     static int compare(boolean[] a, boolean[] b) {
         if (a == null || a.length != b.length) return -1;
