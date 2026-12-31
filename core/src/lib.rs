@@ -79,6 +79,17 @@ pub fn frames_to_cues(frames: &[(u64, &str)], step_ms: u64) -> Vec<Cue> {
     // lấy khung dày thì chữ chỉ loé dưới 0,3 giây là nhiễu lúc chuyển cảnh
     if step_ms < 200 {
         cues.retain(|c| c.end_ms - c.start_ms >= 300);
+        // khung đọc hỏng chen giữa làm một câu bị tách đôi: ghép lại, giữ chữ của đoạn dài hơn
+        cues.dedup_by(|next, prev| {
+            let same = next.start_ms <= prev.end_ms + 300 && same_line(&prev.text, &next.text);
+            if same {
+                if next.end_ms - next.start_ms > prev.end_ms - prev.start_ms {
+                    prev.text = std::mem::take(&mut next.text);
+                }
+                prev.end_ms = next.end_ms;
+            }
+            same
+        });
     }
     cues
 }
@@ -187,6 +198,15 @@ mod tests {
         assert_eq!(c[0].text, "我养大");
         let c = frames_to_cues(&[(0, "一个孩子\t95"), (100, "一个孩子\t95"), (200, "一个孩子\t90")], 100);
         assert_eq!(c[0].text, "一个孩子");
+    }
+
+    #[test]
+    fn line_split_by_a_blip_is_joined() {
+        let f = [(0, "誓要带着兄弟们杀出一片天"), (100, "誓要带着兄弟们杀出一片天"), (200, "誓要带着兄弟们杀出一片天"),
+            (300, "的兄弟们"), (400, "要带着兄弟们杀出一片天"), (500, "要带着兄弟们杀出一片天"), (600, "要带着兄弟们杀出一片天")];
+        let c = frames_to_cues(&f[..], 100);
+        assert_eq!(c.len(), 1);
+        assert_eq!((c[0].text.as_str(), c[0].end_ms), ("誓要带着兄弟们杀出一片天", 700));
     }
 
     #[test]

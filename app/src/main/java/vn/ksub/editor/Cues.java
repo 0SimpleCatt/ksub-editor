@@ -140,6 +140,17 @@ final class Cues {
         return new int[] {Math.max(0, found[0] - pad), Math.min(cols, found[1] + pad)};
     }
 
+    /**
+     * Vệt nền ở hai mép hay bị đọc thành một chữ lạ với điểm thấp. Trả về {đầu, sau cuối} của đoạn giữ lại
+     * sau khi bỏ các chữ điểm thấp ở hai mép; câu chỉ còn một chữ thì không cắt tiếp.
+     */
+    static int[] solid(float[] prob, int n) {
+        int from = 0, to = n;
+        while (to - from > 1 && prob[from] < .6f) from++;
+        while (to - from > 1 && prob[to - 1] < .6f) to--;
+        return new int[] {from, to};
+    }
+
     /** 1 = chắc chắn vẫn chữ cũ, -1 = chữ đã đổi, 0 = không đủ viền chữ để biết. */
     static int compare(boolean[] a, boolean[] b) {
         if (a == null || a.length != b.length) return -1;

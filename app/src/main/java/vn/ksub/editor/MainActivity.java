@@ -1031,7 +1031,7 @@ public class MainActivity extends Activity {
         float[] area = box.region();
         String box4 = area[0] + " " + area[1] + " " + area[2] + " " + area[3];
         write(new File(dir, "region"), box4);
-        String region = box4 + (onnx ? " onnx5" : " gemini") + " v5";  // đổi engine thì quét lại từ đầu
+        String region = box4 + (onnx ? " onnx6" : " gemini") + " v5";  // đổi engine thì quét lại từ đầu
         // ocr.tsv giữ các khung đã đọc để lần sau chạy tiếp, không tốn hạn mức lại
         File cache = new File(dir, "ocr.tsv");
         String old = read(cache);
@@ -1102,7 +1102,8 @@ public class MainActivity extends Activity {
                         if (engine != null && !engine.raw.equals(last[0])) {
                             last[0] = engine.raw;
                             log("khung " + ms + " (thật " + actual + ") tin cậy " + Math.round(engine.score * 100)
-                                    + (engine.score < 0.6f ? " BỎ: " : ": ") + engine.raw);
+                                    + (engine.score < 0.6f ? " BỎ: " : ": ") + engine.raw
+                                    + (engine.cut.isEmpty() ? "" : " [bỏ mép " + engine.cut + "]"));
                         }
                     }
                 });

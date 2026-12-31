@@ -18,6 +18,7 @@ final class OnnxOcr implements AutoCloseable {
     private final String[] chars;
     String raw = "";  // chữ và độ tin cậy của lần đọc gần nhất, kể cả khi bị loại
     float score;
+    String cut = "";  // chữ điểm thấp bị bỏ ở hai mép, để ghi log
 
     OnnxOcr(Context context) throws IOException, OrtException {
         try (InputStream in = context.getAssets().open("rec.onnx")) {
@@ -71,22 +72,30 @@ final class OnnxOcr implements AutoCloseable {
 
     /** Giải mã CTC: bỏ ký tự trống (0) và ký tự lặp liền nhau. */
     private void decode(float[][] steps) {
-        StringBuilder text = new StringBuilder();
-        float total = 0;
+        String[] found = new String[steps.length];
+        float[] prob = new float[steps.length];
         int count = 0, last = 0;
         for (float[] step : steps) {
             int best = 0;
             for (int i = 1; i < step.length; i++)
                 if (step[i] > step[best]) best = i;
             if (best != 0 && best != last) {
-                text.append(best <= chars.length ? chars[best - 1] : " ");
-                total += step[best];
-                count++;
+                found[count] = best <= chars.length ? chars[best - 1] : " ";
+                prob[count++] = step[best];
             }
             last = best;
         }
+        int[] keep = Cues.solid(prob, count);
+        StringBuilder text = new StringBuilder(), dropped = new StringBuilder();
+        float total = 0;
+        for (int i = 0; i < count; i++)
+            if (i >= keep[0] && i < keep[1]) {
+                text.append(found[i]);
+                total += prob[i];
+            } else dropped.append(found[i]).append(Math.round(prob[i] * 100));
         raw = text.toString().trim();
-        score = count == 0 ? 0 : total / count;
+        score = count == 0 ? 0 : total / (keep[1] - keep[0]);
+        cut = dropped.toString();
     }
 
     @Override
