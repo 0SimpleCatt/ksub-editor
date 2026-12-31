@@ -31,8 +31,14 @@ public final class JobService extends Service {
         // dừng bằng lệnh để không vượt trước lệnh khởi động
         try { context.startService(new Intent(context, JobService.class).setAction("stop")); }
         catch (IllegalStateException e) { context.stopService(new Intent(context, JobService.class)); }
-        manager.createNotificationChannel(new NotificationChannel("done", "Đã xong", NotificationManager.IMPORTANCE_DEFAULT));
+        doneChannel(context);
         manager.notify(DONE, base(context, "done", message).setAutoCancel(true).build());
+    }
+
+    /** Kênh báo "đã xong": người dùng đổi hoặc tắt tiếng trong cài đặt của Android. */
+    static void doneChannel(Context context) {
+        context.getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel("done", "Đã xong", NotificationManager.IMPORTANCE_DEFAULT));
     }
 
     private static Notification.Builder base(Context context, String channel, String text) {

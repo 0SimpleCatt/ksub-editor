@@ -108,6 +108,8 @@ public class MainActivity extends Activity {
     private ProgressBar bar;
     private Transformer exporting;
     private Button stopButton;
+    private AlertDialog jobDialog;  // bảng log khi đang quét, dịch, xuất
+    private TextView jobLog;
     private Uri exportTarget;
     private Button play;
     private int tab;
@@ -281,6 +283,13 @@ public class MainActivity extends Activity {
         }));
         list.addView(button("Xoá key", () -> { prefs.edit().remove("key").apply(); showTab(2); }));
         list.addView(result);
+
+        list.addView(button("Âm báo khi xong việc", () -> {
+            JobService.doneChannel(this);
+            startActivity(new Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName())
+                    .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, "done"));
+        }));
 
         list.addView(label("Phiên bản " + BuildConfig.VERSION_NAME, 16));
         list.addView(button("Kiểm tra cập nhật", () -> Updater.check(this, true)));
@@ -1061,6 +1070,10 @@ public class MainActivity extends Activity {
                         // Onnx: chỉ ghi khi chữ đổi cho log đỡ dài
                         if (!engine.raw.equals(last[0])) {
                             last[0] = engine.raw;
+                            if (engine.score >= 0.6f) {
+                                String found = stamp(ms).substring(3, 8) + " " + engine.raw;
+                                ui.post(() -> note(found));
+                            }
                             log("khung " + ms + " (thật " + actual + ") tin cậy " + Math.round(engine.score * 100)
                                     + (engine.score < 0.6f ? " BỎ: " : ": ") + engine.raw
                                     + (engine.cut.isEmpty() ? "" : " [bỏ mép " + engine.cut + "]"));
@@ -1115,11 +1128,25 @@ public class MainActivity extends Activity {
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
         notified = -1;
         JobService.start(this, message);
+        jobLog = label("• " + message, 14);
+        jobLog.setPadding(dp(20), dp(8), dp(20), dp(8));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(jobLog);
+        jobDialog = new AlertDialog.Builder(this).setTitle(message).setView(scroll).setCancelable(false)
+                .setPositiveButton("Ẩn", null).setNegativeButton("Hủy", (d, w) -> stopButton.performClick()).show();
+    }
+
+    private void note(String line) {
+        if (jobLog == null) return;
+        jobLog.append("\n• " + line);
+        ScrollView scroll = (ScrollView) jobLog.getParent();
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private void progress(String what, int percent) {
         if (!busy || stop || status == null) return;
         status.setText(what + " " + percent + "%");
+        if (jobDialog != null) jobDialog.setTitle(what + " " + percent + "%");
         bar.setProgress(percent);
         if (percent != notified) {
             notified = percent;
@@ -1337,7 +1364,10 @@ public class MainActivity extends Activity {
                 List<String> vi = Gemini.translate(key, model, style, source,
                         done -> {
                             if (stop) throw new IllegalStateException("Đã dừng");
-                            ui.post(() -> progress("Đang dịch", 100 * done / source.size()));
+                            ui.post(() -> {
+                                progress("Đang dịch", 100 * done / source.size());
+                                note("Xong batch " + (done + 49) / 50 + "/" + (source.size() + 49) / 50 + " (" + done + " câu)");
+                            });
                         });
                 for (int i = 0; i < vi.size(); i++) {
                     String[] lines = blocks[index.get(i)].split("\n", 3);
@@ -1368,6 +1398,14 @@ public class MainActivity extends Activity {
         log(message);
         busy = false;
         JobService.finish(this, message);
+        note(message);
+        if (jobDialog != null && jobDialog.isShowing()) {
+            jobDialog.setTitle("Kết thúc");
+            jobDialog.getButton(AlertDialog.BUTTON_POSITIVE).setText("Đóng");
+            jobDialog.getButton(AlertDialog.BUTTON_NEGATIVE).setVisibility(View.GONE);
+        }
+        jobDialog = null;
+        jobLog = null;
         if (stopButton != null) stopButton.setVisibility(View.GONE);
         if (bar != null) bar.setVisibility(View.GONE);
         if (editor != null) editor.setEnabled(true);
