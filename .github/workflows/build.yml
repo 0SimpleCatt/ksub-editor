@@ -1,7 +1,7 @@
 name: Build APK
 on: [push, workflow_dispatch]
 permissions:
-  contents: read
+  contents: write  # để đăng bản phát hành cho app tự cập nhật
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -18,6 +18,7 @@ jobs:
         working-directory: core
       # giữ một chữ ký cho mọi lần build để cài đè không mất dữ liệu
       - uses: actions/cache@v4
+        id: key
         with:
           path: ~/.android/debug.keystore
           key: debug-keystore-v1
@@ -27,9 +28,21 @@ jobs:
           curl -fsSL -o app/src/main/assets/rec.onnx https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.0/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile.onnx
           echo "5825fc7ebf84ae7a412be049820b4d86d77620f204a041697b0494669b1742c5  app/src/main/assets/rec.onnx" | sha256sum -c
           grep -qa character app/src/main/assets/rec.onnx
+      # mất bộ đệm thì chữ ký đổi, bản mới sẽ không cài đè được: dừng lại, đừng phát hành
+      - if: steps.key.outputs.cache-hit != 'true'
+        run: echo "::error::Mất chữ ký cũ trong bộ đệm" && exit 1
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: ksub-editor-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Đăng bản phát hành
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=$(grep -oP 'versionCode \K\d+' app/build.gradle)
+          name=$(grep -oP 'versionName "\K[^"]+' app/build.gradle)
+          cp app/build/outputs/apk/debug/app-debug.apk ksub.apk
+          gh release view "v$code" >/dev/null 2>&1 || gh release create "v$code" ksub.apk --title "Ksub Editor $name" --notes "$(git log -1 --pretty=%s)" --target "$GITHUB_SHA"

@@ -164,6 +164,7 @@ public class MainActivity extends Activity {
             if (open != null) { openProject(new File(open)); return; }
         }
         showTab(tab);
+        if (state == null) Updater.check(this, false);
     }
 
     @Override
@@ -280,6 +281,9 @@ public class MainActivity extends Activity {
         }));
         list.addView(button("Xoá key", () -> { prefs.edit().remove("key").apply(); showTab(2); }));
         list.addView(result);
+
+        list.addView(label("Phiên bản " + BuildConfig.VERSION_NAME, 16));
+        list.addView(button("Kiểm tra cập nhật", () -> Updater.check(this, true)));
 
         list.addView(label("Nhật ký lỗi", 16));
         String version = "Ksub " + BuildConfig.VERSION_NAME + ", " + Build.MANUFACTURER + " " + Build.MODEL
