@@ -34,6 +34,12 @@ fn same_line(a: &str, b: &str) -> bool {
     difference(&a, &b) <= 0.25 || (n >= 4 && long.chars().count() - n <= 3 && long.contains(short.as_str()))
 }
 
+/// "一" ở đầu hay "一", "人" ở cuối thường là vệt nền; bỏ nếu có khung khác đọc ra đúng câu không có nó.
+fn without_junk(best: &str, votes: &[(String, u64)]) -> String {
+    let cut = [best.strip_prefix('一'), best.strip_suffix('一'), best.strip_suffix('人')];
+    cut.into_iter().flatten().find(|c| votes.iter().any(|v| v.0 == *c)).unwrap_or(best).to_string()
+}
+
 /// frames: (thời điểm ms, "chữ" hoặc "chữ\tđộ tin cậy"), cách đều nhau step_ms.
 /// Chữ của câu là bản được cộng điểm tin cậy nhiều nhất trong các khung.
 pub fn frames_to_cues(frames: &[(u64, &str)], step_ms: u64) -> Vec<Cue> {
@@ -54,7 +60,7 @@ pub fn frames_to_cues(frames: &[(u64, &str)], step_ms: u64) -> Vec<Cue> {
                     None => votes.push((text.to_string(), score)),
                 }
                 if let Some(best) = votes.iter().max_by_key(|v| v.1) {
-                    c.text.clone_from(&best.0);
+                    c.text = without_junk(&best.0, &votes);
                 }
             }
             _ => {
@@ -166,6 +172,14 @@ mod tests {
         let c = frames_to_cues(&f, 100);
         assert_eq!(c.len(), 1);
         assert_eq!((c[0].text.as_str(), c[0].end_ms), ("誓要杀出一片天", 400));
+    }
+
+    #[test]
+    fn junk_edge_char_is_dropped_only_with_evidence() {
+        let c = frames_to_cues(&[(0, "一我养大\t95"), (100, "一我养大\t95"), (200, "我养大\t90")], 100);
+        assert_eq!(c[0].text, "我养大");
+        let c = frames_to_cues(&[(0, "一个孩子\t95"), (100, "一个孩子\t95"), (200, "一个孩子\t90")], 100);
+        assert_eq!(c[0].text, "一个孩子");
     }
 
     #[test]

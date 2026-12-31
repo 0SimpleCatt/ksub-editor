@@ -59,10 +59,14 @@ final class OnnxOcr implements AutoCloseable {
         int w = part.getWidth(), h = part.getHeight();
         int[] pixels = new int[w * h];
         part.getPixels(pixels, 0, w, 0, 0, w, h);
-        int[] rows = Cues.textRows(Cues.textMask(pixels, w, h), (w + 2) / 3);
+        boolean[] mask = Cues.textMask(pixels, w, h);
+        int cols = (w + 2) / 3;
+        int[] rows = Cues.textRows(mask, cols);
         if (rows == null) return part;  // không thấy rõ viền chữ thì giữ nguyên
         int top = rows[0] * 3;
-        return Bitmap.createBitmap(part, 0, top, w, Math.min(h, rows[1] * 3) - top);
+        int[] side = Cues.textCols(mask, cols, rows[0], rows[1]);
+        int left = side == null ? 0 : side[0] * 3, right = side == null ? w : Math.min(w, side[1] * 3);
+        return Bitmap.createBitmap(part, left, top, right - left, Math.min(h, rows[1] * 3) - top);
     }
 
     /** Giải mã CTC: bỏ ký tự trống (0) và ký tự lặp liền nhau. */

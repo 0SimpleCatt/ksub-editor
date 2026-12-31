@@ -1031,7 +1031,7 @@ public class MainActivity extends Activity {
         float[] area = box.region();
         String box4 = area[0] + " " + area[1] + " " + area[2] + " " + area[3];
         write(new File(dir, "region"), box4);
-        String region = box4 + (onnx ? " onnx5" : " gemini") + " v4";  // đổi engine thì quét lại từ đầu
+        String region = box4 + (onnx ? " onnx5" : " gemini") + " v5";  // đổi engine thì quét lại từ đầu
         // ocr.tsv giữ các khung đã đọc để lần sau chạy tiếp, không tốn hạn mức lại
         File cache = new File(dir, "ocr.tsv");
         String old = read(cache);

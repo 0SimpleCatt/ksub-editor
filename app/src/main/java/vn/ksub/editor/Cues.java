@@ -112,6 +112,34 @@ final class Cues {
         return new int[] {Math.max(0, found[0] - pad), Math.min(rows, found[1] + pad)};
     }
 
+    /**
+     * Trong dải hàng [top, bottom), tìm cụm cột chứa chữ để bỏ vệt nền hai bên (hay bị đọc thành "一").
+     * Khe hẹp hơn 1,5 lần chiều cao dải vẫn tính là cùng một câu. Trả về {cột đầu, cột sau cuối}, hoặc null.
+     */
+    static int[] textCols(boolean[] mask, int cols, int top, int bottom) {
+        int gap = Math.max(4, (bottom - top) * 3 / 2), start = -1, last = -1, sum = 0, best = 0;
+        int[] found = null;
+        for (int x = 0; x <= cols; x++) {
+            int n = 0;
+            for (int y = top; x < cols && y < bottom; y++) if (mask[y * cols + x]) n++;
+            if (start >= 0 && (x == cols || n > 0 && x - last > gap)) {
+                if (sum > best) {
+                    best = sum;
+                    found = new int[] {start, last + 1};
+                }
+                start = -1;
+            }
+            if (n > 0) {
+                if (start < 0) { start = x; sum = 0; }
+                last = x;
+                sum += n;
+            }
+        }
+        if (found == null) return null;
+        int pad = (bottom - top) / 2;  // chừa rộng để không mất chữ đầu, cuối
+        return new int[] {Math.max(0, found[0] - pad), Math.min(cols, found[1] + pad)};
+    }
+
     /** 1 = chắc chắn vẫn chữ cũ, -1 = chữ đã đổi, 0 = không đủ viền chữ để biết. */
     static int compare(boolean[] a, boolean[] b) {
         if (a == null || a.length != b.length) return -1;
