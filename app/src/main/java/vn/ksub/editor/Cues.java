@@ -45,6 +45,20 @@ final class Cues {
         return half + (p > span ? 2 * span - p : p);
     }
 
+    /** Đọc file prompt: mỗi mục là "## số. tên" rồi nội dung, kết thúc ở *===*. Trả về {tên, nội dung}. */
+    static List<String[]> prompts(String markdown) {
+        List<String[]> out = new java.util.ArrayList<>();
+        String[] parts = markdown.replace("\r", "").split("\n## ");
+        for (int i = 1; i < parts.length; i++) {
+            int line = parts[i].indexOf('\n'), end = parts[i].indexOf("*===*");
+            if (line < 0) continue;
+            String name = parts[i].substring(0, line).replaceFirst("^\\d+\\.\\s*(Prompt dịch )?", "").trim();
+            String body = parts[i].substring(line, end < 0 ? parts[i].length() : end).trim();
+            out.add(new String[] {Character.toUpperCase(name.charAt(0)) + name.substring(1), body});
+        }
+        return out;
+    }
+
     /** Hít vào giữa khung khi kéo gần tới. */
     static float snap(float v) {
         return Math.abs(v - .5f) < .025f ? .5f : Math.max(0, Math.min(1, v));

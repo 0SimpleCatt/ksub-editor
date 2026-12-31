@@ -35,6 +35,8 @@ class CuesTest {
         boolean[] a = Cues.textMask(words, 90, 30), none = Cues.textMask(dark, 90, 30);
         check(Cues.compare(a, a.clone()) == 1 && Cues.compare(a, none) == -1 && Cues.compare(none, none.clone()) == 0);
         check(Cues.compare(null, a) == -1);
+        List<String[]> p = Cues.prompts("# x\n---\n## 1. Prompt dịch phim tu tiên\n\nNội dung A\n\n*===*\n\n## 2. Prompt dịch phim drama\nB\n");
+        check(p.size() == 2 && p.get(0)[0].equals("Phim tu tiên") && p.get(0)[1].equals("Nội dung A") && p.get(1)[1].equals("B"));
         System.out.println("Cues OK");
     }
 }

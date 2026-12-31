@@ -19,32 +19,32 @@ import org.json.JSONObject;
 final class Gemini {
     static final String DEFAULT_MODEL = "gemini-3.8-flash";
     private static final String API = "https://generativelanguage.googleapis.com/v1beta/models/";
-    private static final String PROMPT = "Dịch phụ đề phim hoạt hình Trung Quốc sang tiếng Việt tự nhiên, "
-            + "xưng hô nhất quán, tên riêng và chiêu thức dùng âm Hán Việt, câu ngắn gọn để lồng tiếng. "
-            + "Đầu vào là mảng {id, zh}. Trả về mảng {id, vi}, đủ mọi id.";
+    // luôn gửi kèm prompt người dùng chọn, nếu không câu trả lời sẽ không ghép lại đúng câu được
+    private static final String FORMAT = "Dịch phụ đề tiếng Trung sang tiếng Việt. "
+            + "Đầu vào là mảng {id, zh}. Trả về mảng JSON {id, vi}, đủ mọi id, không gộp hay tách câu.";
 
     static void test(String key, String model) throws IOException, JSONException {
         if (key.isEmpty()) throw new IOException("Chưa có API Key");
         request(key, model, null);
     }
 
-    static List<String> translate(String key, String model, List<String> source, IntConsumer progress)
+    static List<String> translate(String key, String model, String style, List<String> source, IntConsumer progress)
             throws IOException, JSONException, InterruptedException {
         List<String> result = new ArrayList<>();
         for (int from = 0; from < source.size(); from += 25) {
             int to = Math.min(from + 25, source.size());
-            result.addAll(batch(key, model, source.subList(from, to)));
+            result.addAll(batch(key, model, style, source.subList(from, to)));
             progress.accept(to);
         }
         return result;
     }
 
-    private static List<String> batch(String key, String model, List<String> lines)
+    private static List<String> batch(String key, String model, String style, List<String> lines)
             throws IOException, JSONException, InterruptedException {
         JSONArray input = new JSONArray();
         for (int i = 0; i < lines.size(); i++) input.put(new JSONObject().put("id", i).put("zh", lines.get(i)));
         JSONObject body = new JSONObject()
-                .put("systemInstruction", parts(PROMPT))
+                .put("systemInstruction", parts(style.isEmpty() ? FORMAT : style + "\n\n" + FORMAT))
                 .put("contents", new JSONArray().put(parts(input.toString()).put("role", "user")))
                 .put("generationConfig", new JSONObject().put("responseMimeType", "application/json"));
         String[] vi = new String[lines.size()];

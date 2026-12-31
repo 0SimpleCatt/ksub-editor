@@ -1302,8 +1302,50 @@ public class MainActivity extends Activity {
                 + Long.parseLong(p[2]) * 1000 + Long.parseLong(p[3]);
     }
 
-    /** only >= 0 thì chỉ dịch câu đó. */
+    /** Hỏi kiểu dịch rồi mới dịch. only >= 0 thì chỉ dịch câu đó. */
     private void translate(int only) {
+        SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        List<String[]> presets;
+        try (InputStream in = getAssets().open("prompts.md")) {
+            presets = Cues.prompts(new String(readAll(in, 200_000), StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            toast("Không đọc được danh sách prompt: " + e.getMessage());
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        for (String[] p : presets) names.add(p[0]);
+        names.add("Không dùng prompt");
+        names.add("Tự viết prompt");
+        String last = prefs.getString("style", "");
+        int[] pick = {Math.max(0, names.indexOf(last))};
+        new AlertDialog.Builder(this).setTitle("Kiểu dịch")
+                .setSingleChoiceItems(names.toArray(new String[0]), pick[0], (d, which) -> pick[0] = which)
+                .setPositiveButton("Dịch", (d, w) -> {
+                    String name = names.get(pick[0]);
+                    prefs.edit().putString("style", name).apply();
+                    if (pick[0] == names.size() - 1) writePrompt(only);
+                    else translate(only, name, pick[0] < presets.size() ? presets.get(pick[0])[1] : "");
+                })
+                .setNegativeButton("Huỷ", null).show();
+    }
+
+    private void writePrompt(int only) {
+        SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        EditText input = new EditText(this);
+        input.setHint("Ví dụ: phim hài, xưng hô mày tao, giữ tên Hán Việt");
+        input.setMinLines(4);
+        input.setMaxLines(10);
+        input.setText(prefs.getString("prompt", ""));
+        new AlertDialog.Builder(this).setTitle("Prompt của bạn").setView(input)
+                .setPositiveButton("Dịch", (d, w) -> {
+                    String value = input.getText().toString().trim();
+                    prefs.edit().putString("prompt", value).apply();
+                    translate(only, "Tự viết", value);
+                })
+                .setNegativeButton("Huỷ", null).show();
+    }
+
+    private void translate(int only, String styleName, String style) {
         SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
         String key = prefs.getString("key", ""), model = prefs.getString("model", Gemini.DEFAULT_MODEL);
         if (key.isEmpty()) { toast("Chưa có Gemini API Key (tab Hệ thống)"); return; }
@@ -1328,7 +1370,7 @@ public class MainActivity extends Activity {
         File target = new File(project, "sub.srt");
         new Thread(() -> {
             try {
-                List<String> vi = Gemini.translate(key, model, source,
+                List<String> vi = Gemini.translate(key, model, style, source,
                         done -> {
                             if (stop) throw new IllegalStateException("Đã dừng");
                             ui.post(() -> progress("Đang dịch", 100 * done / source.size()));
@@ -1338,7 +1380,7 @@ public class MainActivity extends Activity {
                     blocks[index.get(i)] = lines[0] + "\n" + lines[1] + "\n" + vi.get(i);
                 }
                 String out = String.join("\n\n", blocks) + "\n\n";
-                StringBuilder pairs = new StringBuilder("DỊCH " + model + ":");
+                StringBuilder pairs = new StringBuilder("DỊCH " + model + " (" + styleName + "):");
                 for (int i = 0; i < vi.size(); i++)
                     pairs.append("\n#").append(index.get(i) + 1).append(' ').append(source.get(i)).append(" => ").append(vi.get(i));
                 log(pairs.toString());
