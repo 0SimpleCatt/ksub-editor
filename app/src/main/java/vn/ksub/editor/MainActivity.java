@@ -1091,7 +1091,7 @@ public class MainActivity extends Activity {
     private void addBlur(ViewGroup stage, int index, String area) {
         RegionBox b = new RegionBox(this, video, area, Color.WHITE);
         b.handles = false;
-        b.shape = blurType;
+        b.look = blurType;
         b.touched = () -> blurBox = b;
         b.changed = () -> { saveBlur(); previewBlur(); };
         stage.addView(b, index, new FrameLayout.LayoutParams(-1, -1));
@@ -1106,7 +1106,7 @@ public class MainActivity extends Activity {
         if (blurs.isEmpty()) addBlur((ViewGroup) video.getParent(), ((ViewGroup) video.getParent()).indexOfChild(subtitle), "");
         for (RegionBox b : blurs) {
             b.handles = true;
-            b.shape = blurType;
+            b.look = blurType;
             b.invalidate();
         }
         blurStrength.setVisibility(blurType == 2 ? View.GONE : View.VISIBLE);

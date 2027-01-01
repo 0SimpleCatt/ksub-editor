@@ -20,7 +20,7 @@ final class RegionBox extends View {
     private Bitmap preview;
     boolean handles = true;
     Runnable changed, touched;
-    int shape;  // xem trước vùng mờ: 0 kính lỏng, còn lại là chữ nhật
+    int look;  // xem trước vùng mờ: 0 kính lỏng, còn lại là chữ nhật
 
     void set(String saved) {
         String[] parts = saved.trim().split(" ");
@@ -64,15 +64,15 @@ final class RegionBox extends View {
     /** Xem trước kính lỏng (không có phần bẻ cong mép như video xuất ra). */
     private void drawGlass(Canvas canvas) {
         RectF area = new RectF(x(r[0]), y(r[1]), x(r[2]), y(r[3]));
-        float radius = shape == 0 ? Math.min(area.width(), area.height()) * .3f : 0;
+        float radius = look == 0 ? Math.min(area.width(), area.height()) * .3f : 0;
         Path shape = new Path();
         shape.addRoundRect(area, radius, radius, Path.Direction.CW);
         canvas.save();
         canvas.clipPath(shape);
         canvas.drawBitmap(preview, null, area, paint);
-        if (shape == 0) canvas.drawColor(0x22FFFFFF);
+        if (look == 0) canvas.drawColor(0x22FFFFFF);
         canvas.restore();
-        if (shape != 0) return;
+        if (look != 0) return;
         Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(1.5f * density);
