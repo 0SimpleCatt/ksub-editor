@@ -22,6 +22,7 @@ import android.widget.HorizontalScrollView;
 import android.media.MediaMetadataRetriever;
 import android.graphics.Bitmap;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -110,8 +111,10 @@ public class MainActivity extends Activity {
     private ProgressBar bar;
     private Transformer exporting;
     private Button stopButton;
-    private AlertDialog jobDialog;  // bảng log khi đang quét, dịch, xuất
-    private TextView jobLog;
+    private Dialog jobDialog;  // bảng log khi đang quét, dịch, xuất
+    private TextView jobTitle, jobState, jobLog;
+    private ProgressBar jobBar;
+    private Button jobCancel, jobHide;
     private Uri exportTarget;
     private Button play;
     private int tab;
@@ -1221,6 +1224,7 @@ public class MainActivity extends Activity {
         if (!busy) return;
         stop = true;
         if (status != null) status.setText("Đang dừng…");
+        if (jobState != null) jobState.setText("Đang dừng…");
         if (exporting != null) {
             exporting.cancel();
             exportDone(new IOException("Đã dừng"), null);
@@ -1239,25 +1243,71 @@ public class MainActivity extends Activity {
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
         notified = -1;
         JobService.start(this, message);
+        showJobDialog(message);
+    }
+
+    /** Thẻ bo góc: tên việc, phần trăm, khung log cuộn được và nút Hủy. */
+    private void showJobDialog(String message) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(22), dp(20), dp(22), dp(18));
+        GradientDrawable back = rounded(CARD);
+        back.setCornerRadius(dp(22));
+        card.setBackground(back);
+        jobTitle = label(message, 20);
+        jobTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        card.addView(jobTitle);
+        jobState = label("Đang xử lý…", 14);
+        jobState.setTextColor(DIM);
+        card.addView(jobState);
+        jobBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        jobBar.setMax(100);
+        card.addView(jobBar, new LinearLayout.LayoutParams(-1, -2));
         jobLog = label("• " + message, 14);
-        jobLog.setPadding(dp(20), dp(8), dp(20), dp(8));
+        jobLog.setPadding(dp(14), dp(10), dp(14), dp(10));
         ScrollView scroll = new ScrollView(this);
+        GradientDrawable box = rounded(BACK);
+        box.setCornerRadius(dp(14));
+        scroll.setBackground(box);
+        scroll.setClipToOutline(true);
         scroll.addView(jobLog);
-        jobDialog = new AlertDialog.Builder(this).setTitle(message).setView(scroll).setCancelable(false)
-                .setPositiveButton("Ẩn", null).setNegativeButton("Hủy", (d, w) -> cancelJob()).show();
+        LinearLayout.LayoutParams area = new LinearLayout.LayoutParams(-1, dp(280));
+        area.setMargins(0, dp(8), 0, dp(14));
+        card.addView(scroll, area);
+        jobCancel = button("Hủy", this::cancelJob);
+        GradientDrawable ring = rounded(Color.TRANSPARENT);
+        ring.setCornerRadius(dp(24));
+        ring.setStroke(dp(1), 0xFFE5603C);
+        jobCancel.setBackground(ring);
+        jobCancel.setTextColor(0xFFE5603C);
+        card.addView(jobCancel, new LinearLayout.LayoutParams(-1, dp(48)));
+        jobHide = button("Ẩn", () -> { if (jobDialog != null) jobDialog.dismiss(); });
+        style(jobHide, Color.TRANSPARENT, DIM);
+        card.addView(jobHide, new LinearLayout.LayoutParams(-1, -2));
+        jobDialog = new Dialog(this);
+        jobDialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        jobDialog.setCancelable(false);
+        jobDialog.setContentView(card);
+        jobDialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        jobDialog.show();
+        jobDialog.getWindow().setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.9f), -2);
     }
 
     private void note(String line) {
         if (jobLog == null) return;
-        jobLog.append("\n• " + line);
         ScrollView scroll = (ScrollView) jobLog.getParent();
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        boolean atEnd = !scroll.canScrollVertically(1);  // đang kéo lên xem thì không giật xuống
+        jobLog.append("\n• " + line);
+        if (atEnd) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private void progress(String what, int percent) {
         if (!busy || stop) return;
         if (status != null) status.setText(what + " " + percent + "%");
-        if (jobDialog != null) jobDialog.setTitle(what + " " + percent + "%");
+        if (jobState != null) {
+            jobState.setText(what + " " + percent + "%");
+            jobBar.setProgress(percent);
+        }
         if (bar != null) bar.setProgress(percent);
         if (percent != notified) {
             notified = percent;
@@ -1542,11 +1592,13 @@ public class MainActivity extends Activity {
         JobService.finish(this, message);
         note(message);
         if (jobDialog != null && jobDialog.isShowing()) {
-            jobDialog.setTitle("Kết thúc");
-            jobDialog.getButton(AlertDialog.BUTTON_POSITIVE).setText("Đóng");
-            jobDialog.getButton(AlertDialog.BUTTON_NEGATIVE).setVisibility(View.GONE);
+            jobTitle.setText("Kết thúc");
+            jobState.setText(message);
+            jobCancel.setVisibility(View.GONE);
+            jobHide.setText("Đóng");
         }
         jobDialog = null;
+        jobState = null;
         jobLog = null;
         if (stopButton != null) stopButton.setVisibility(View.GONE);
         if (bar != null) bar.setVisibility(View.GONE);

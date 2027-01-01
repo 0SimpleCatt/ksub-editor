@@ -4,6 +4,7 @@
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:statusBarColor">#0F1014</item>
         <item name="android:navigationBarColor">#0F1014</item>
+        <item name="android:alertDialogTheme">@style/KsubDialog</item>
     </style>
     <style name="KsubLight" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:colorAccent">#4FC3F7</item>
@@ -11,5 +12,14 @@
         <item name="android:statusBarColor">#F1F3F7</item>
         <item name="android:navigationBarColor">#F1F3F7</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:alertDialogTheme">@style/KsubDialogLight</item>
+    </style>
+    <style name="KsubDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#4FC3F7</item>
+        <item name="android:windowBackground">@drawable/dialog_dark</item>
+    </style>
+    <style name="KsubDialogLight" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#0288D1</item>
+        <item name="android:windowBackground">@drawable/dialog_light</item>
     </style>
 </resources>
