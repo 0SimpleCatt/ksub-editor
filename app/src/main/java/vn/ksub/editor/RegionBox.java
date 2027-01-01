@@ -19,7 +19,8 @@ final class RegionBox extends View {
     private float lastX, lastY;
     private Bitmap preview;
     boolean handles = true;
-    Runnable changed;
+    Runnable changed, touched;
+    int shape;  // xem trước vùng mờ: 0 kính lỏng, còn lại là chữ nhật
 
     void set(String saved) {
         String[] parts = saved.trim().split(" ");
@@ -63,14 +64,15 @@ final class RegionBox extends View {
     /** Xem trước kính lỏng (không có phần bẻ cong mép như video xuất ra). */
     private void drawGlass(Canvas canvas) {
         RectF area = new RectF(x(r[0]), y(r[1]), x(r[2]), y(r[3]));
-        float radius = Math.min(area.width(), area.height()) * .3f;
+        float radius = shape == 0 ? Math.min(area.width(), area.height()) * .3f : 0;
         Path shape = new Path();
         shape.addRoundRect(area, radius, radius, Path.Direction.CW);
         canvas.save();
         canvas.clipPath(shape);
         canvas.drawBitmap(preview, null, area, paint);
-        canvas.drawColor(0x22FFFFFF);
+        if (shape == 0) canvas.drawColor(0x22FFFFFF);
         canvas.restore();
+        if (shape != 0) return;
         Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(1.5f * density);
@@ -87,6 +89,7 @@ final class RegionBox extends View {
             else if (Math.hypot(e.getX() - x(r[2]), e.getY() - y(r[3])) < near) handle = 2;
             else if (e.getX() > x(r[0]) && e.getX() < x(r[2]) && e.getY() > y(r[1]) && e.getY() < y(r[3])) handle = 3;
             else return false;  // chạm ngoài khung thì để lớp dưới (chữ) nhận
+            if (touched != null) touched.run();
         } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
             float dx = (e.getX() - lastX) / video.getWidth(), dy = (e.getY() - lastY) / video.getHeight();
             if (handle == 1) {

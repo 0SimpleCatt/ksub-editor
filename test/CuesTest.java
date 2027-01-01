@@ -50,6 +50,8 @@ class CuesTest {
         check(java.util.Arrays.equals(Cues.solid(new String[] {"说", "话", "那"},
                 new float[] {.59f, .99f, .59f}, 3), new int[] {0, 3}));
         check(java.util.Arrays.equals(Cues.solid(new String[] {"一"}, new float[] {.2f}, 1), new int[] {0, 1}));
+        java.util.List<float[]> r = Cues.regions(".1 .2 .3 .4 .6\n.1 .2 .3 .4 .5 2\n");
+        check(r.size() == 2 && r.get(0)[5] == 0 && r.get(1)[5] == 2 && Cues.regions("").isEmpty());
         System.out.println("Cues OK");
     }
 }

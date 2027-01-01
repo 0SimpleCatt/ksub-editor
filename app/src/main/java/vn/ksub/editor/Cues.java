@@ -186,4 +186,17 @@ final class Cues {
         if (mode == 3) return new long[] {start, Math.min(Math.max(end, high), Math.max(start + MIN, end + delta))};
         return new long[] {start + delta, end + delta};
     }
+
+    /** File vùng mờ: mỗi dòng "trái trên phải dưới độ_mờ [loại]"; thiếu loại là kính lỏng (bản cũ). */
+    static java.util.List<float[]> regions(String saved) {
+        java.util.List<float[]> all = new java.util.ArrayList<>();
+        for (String line : saved.split("\n")) {
+            String[] p = line.trim().split(" ");
+            if (p.length < 5) continue;
+            float[] r = new float[6];
+            for (int i = 0; i < Math.min(6, p.length); i++) r[i] = Float.parseFloat(p[i]);
+            all.add(r);
+        }
+        return all;
+    }
 }

@@ -21,6 +21,9 @@ import java.util.HashSet;
 import android.widget.HorizontalScrollView;
 import android.media.MediaMetadataRetriever;
 import android.graphics.Bitmap;
+import android.view.ViewGroup;
+import android.graphics.Rect;
+import android.graphics.Canvas;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
@@ -84,12 +87,14 @@ public class MainActivity extends Activity {
     private TextView status;
     private SubtitleView subtitle;
     private TitleView title;
-    private RegionBox blurBox;
+    private RegionBox blurBox;  // vùng đang chọn
+    private final List<RegionBox> blurs = new ArrayList<>();
+    private int blurType = 1;
+    private View blurStrength;
     private LinearLayout textPanel, blurPanel, titlePanel;
     private EditText titleText;
     private SeekBar titleSize, titleFade, titleSpeed;
     private SeekBar sizeBar, blurBar;
-    private boolean blurOn;
     private List<long[]> times = new ArrayList<>();
     private List<String> texts = new ArrayList<>();
     private boolean busy;
@@ -427,13 +432,13 @@ public class MainActivity extends Activity {
             music = open(bgm());
             applyVolume();
             stage.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-            String savedBlur = read(new File(dir, "blur"));
-            blurOn = !savedBlur.isEmpty();
-            blurBox = new RegionBox(this, video, savedBlur, Color.WHITE);
-            blurBox.handles = false;
-            blurBox.setVisibility(blurOn ? View.VISIBLE : View.GONE);
-            blurBox.changed = () -> { saveBlur(); previewBlur(); };
-            stage.addView(blurBox, new FrameLayout.LayoutParams(-1, -1));
+            blurs.clear();
+            blurBox = null;
+            blurType = 1;
+            for (float[] area : Cues.regions(read(new File(dir, "blur")))) {
+                blurType = (int) area[5];
+                addBlur(stage, -1, area[0] + " " + area[1] + " " + area[2] + " " + area[3]);
+            }
             subtitle = new SubtitleView(this, video, read(new File(dir, "style")),
                     () -> write(new File(dir, "style"), subtitle.save()));
             stage.addView(subtitle, new FrameLayout.LayoutParams(-1, -1));
@@ -546,17 +551,26 @@ public class MainActivity extends Activity {
             titlePanel.addView(button("Xong", this::closePanels), spaced(-1, 0));
             screen.addView(titlePanel);
 
-            blurPanel = panel("Kéo khung để di chuyển, kéo góc để đổi kích thước. Độ mờ:");
-            String[] saved = read(new File(dir, "blur")).split(" ");
-            blurBar = slider(100, saved.length == 5 ? Math.round(Float.parseFloat(saved[4]) * 100) : 60,
+            blurPanel = panel("Chạm một vùng để chọn, kéo để di chuyển, kéo góc để đổi cỡ.");
+            List<float[]> saved = Cues.regions(read(new File(dir, "blur")));
+            LinearLayout blurTools = new LinearLayout(this);
+            blurTools.addView(button("Thêm vùng mờ", () -> {
+                float[] at = blurBox == null ? new float[] {.1f, .78f, .9f, .98f} : blurBox.region();
+                float up = Math.min(at[1], at[3] - at[1] + .03f);  // vùng mới nằm ngay trên vùng đang chọn
+                addBlur((ViewGroup) video.getParent(), ((ViewGroup) video.getParent()).indexOfChild(subtitle),
+                        blurBox == null ? "" : at[0] + " " + (at[1] - up) + " " + at[2] + " " + (at[3] - up));
+                openBlur();
+            }), new LinearLayout.LayoutParams(0, -2, 1));
+            blurTools.addView(button("Loại mờ", this::askBlurType), new LinearLayout.LayoutParams(0, -2, 1));
+            blurTools.addView(button("Xoá vùng", this::deleteBlur), new LinearLayout.LayoutParams(0, -2, 1));
+            blurPanel.addView(blurTools);
+            blurBar = slider(60, saved.isEmpty() ? 36 : Math.min(60, Math.round(saved.get(0)[4] * 60)),
                     value -> { saveBlur(); previewBlur(); });
-            blurPanel.addView(numbered(blurBar));
-            blurPanel.addView(button("Xoá vùng mờ", () -> {
-                blurOn = false;
-                new File(dir, "blur").delete();
-                new File(lastSettings(), "blur").delete();
-                closePanels();
-            }), spaced(-1, 0));
+            LinearLayout strength = column();
+            strength.addView(label("Độ mờ (áp cho tất cả vùng)", 13));
+            strength.addView(numbered(blurBar));
+            blurStrength = strength;
+            blurPanel.addView(strength);
             blurPanel.addView(button("Xong", this::closePanels), spaced(-1, 0));
             screen.addView(blurPanel);
         }
@@ -1068,39 +1082,87 @@ public class MainActivity extends Activity {
         ocrPanel.setVisibility(View.GONE);
         subtitle.editing = false;
         subtitle.invalidate();
-        blurBox.handles = false;
-        blurBox.preview(null);
-        blurBox.setVisibility(blurOn ? View.VISIBLE : View.GONE);
+        for (RegionBox b : blurs) {
+            b.handles = false;
+            b.preview(null);
+        }
+    }
+
+    private void addBlur(ViewGroup stage, int index, String area) {
+        RegionBox b = new RegionBox(this, video, area, Color.WHITE);
+        b.handles = false;
+        b.shape = blurType;
+        b.touched = () -> blurBox = b;
+        b.changed = () -> { saveBlur(); previewBlur(); };
+        stage.addView(b, index, new FrameLayout.LayoutParams(-1, -1));
+        blurs.add(b);
+        blurBox = b;
     }
 
     private void openBlur() {
         closePanels();
         video.pause();
         editor.setVisibility(View.GONE);
-        blurOn = true;
-        blurBox.handles = true;
-        blurBox.setVisibility(View.VISIBLE);
+        if (blurs.isEmpty()) addBlur((ViewGroup) video.getParent(), ((ViewGroup) video.getParent()).indexOfChild(subtitle), "");
+        for (RegionBox b : blurs) {
+            b.handles = true;
+            b.shape = blurType;
+            b.invalidate();
+        }
+        blurStrength.setVisibility(blurType == 2 ? View.GONE : View.VISIBLE);
         blurPanel.setVisibility(View.VISIBLE);
         saveBlur();
         previewBlur();
     }
 
-    private float[] blurArea() {
-        float[] r = blurBox.region();
-        return new float[] {r[0], r[1], r[2], r[3], blurBar.getProgress() / 100f};
+    private void askBlurType() {
+        String[] names = {"Kính lỏng (liquid glass)", "Mờ mượt – Có điều chỉnh độ mờ", "Tái tạo – Không có điều chỉnh độ mờ"};
+        new AlertDialog.Builder(this).setTitle("Loại mờ")
+                .setSingleChoiceItems(names, blurType, (d, which) -> {
+                    blurType = which;
+                    d.dismiss();
+                    openBlur();
+                }).show();
+    }
+
+    private void deleteBlur() {
+        if (blurBox == null) return;
+        ((ViewGroup) blurBox.getParent()).removeView(blurBox);
+        blurs.remove(blurBox);
+        blurBox = blurs.isEmpty() ? null : blurs.get(blurs.size() - 1);
+        if (blurBox != null) {
+            saveBlur();
+            previewBlur();
+            return;
+        }
+        new File(project, "blur").delete();
+        new File(lastSettings(), "blur").delete();
+        closePanels();
+    }
+
+    /** Mỗi vùng: trái, trên, phải, dưới, độ mờ (0..1), loại. */
+    private List<float[]> blurAreas() {
+        List<float[]> all = new ArrayList<>();
+        for (RegionBox b : blurs) {
+            float[] r = b.region();
+            all.add(new float[] {r[0], r[1], r[2], r[3], blurBar.getProgress() / 60f, blurType});
+        }
+        return all;
     }
 
     private void saveBlur() {
-        if (!blurOn || project == null) return;
-        float[] a = blurArea();
-        write(new File(project, "blur"), a[0] + " " + a[1] + " " + a[2] + " " + a[3] + " " + a[4]);
+        if (blurs.isEmpty() || project == null) return;
+        StringBuilder out = new StringBuilder();
+        for (float[] a : blurAreas())
+            out.append(a[0] + " " + a[1] + " " + a[2] + " " + a[3] + " " + a[4] + " " + (int) a[5] + "\n");
+        write(new File(project, "blur"), out.toString());
     }
 
     /** Xem trước độ mờ trên khung hình đang dừng (gần đúng so với video xuất ra). */
     private void previewBlur() {
-        if (project == null || blurBox == null) return;
-        RegionBox target = blurBox;
-        float[] area = blurArea();
+        if (project == null || blurs.isEmpty()) return;
+        List<RegionBox> targets = new ArrayList<>(blurs);
+        List<float[]> areas = blurAreas();
         Uri uri = Uri.parse(read(new File(project, "video")));
         long at = video.getCurrentPosition();
         int request = ++blurRequest;
@@ -1108,16 +1170,32 @@ public class MainActivity extends Activity {
             MediaMetadataRetriever source = new MediaMetadataRetriever();
             try {
                 source.setDataSource(this, uri);
-                Bitmap part = crop(source, at, area);
-                if (part == null) return;
-                // thu nhỏ rồi phóng to lại cho ra hiệu ứng mờ
-                float frameHeight = part.getHeight() / Math.max(.01f, area[3] - area[1]);
-                float shrink = Math.max(1, BlurEffect.radius(area[4]) * frameHeight);
-                Bitmap small = Bitmap.createScaledBitmap(part, Math.max(1, (int) (part.getWidth() / shrink)),
-                        Math.max(1, (int) (part.getHeight() / shrink)), true);
-                ui.post(() -> {
-                    if (request == blurRequest && target.handles) target.preview(small);
-                });
+                Bitmap frame = source.getFrameAtTime(at * 1000, MediaMetadataRetriever.OPTION_CLOSEST);
+                if (frame == null) return;
+                for (int i = 0; i < areas.size(); i++) {
+                    float[] area = areas.get(i);
+                    Bitmap part = crop(frame, area);
+                    int w = part.getWidth(), h = part.getHeight(), smallW, smallH;
+                    if (area[5] == 2) {  // tái tạo: chỉ giữ mép trên và dưới, phóng ra thành dải chuyển màu
+                        Bitmap edges = Bitmap.createBitmap(w, 2, Bitmap.Config.ARGB_8888);
+                        Canvas canvas = new Canvas(edges);
+                        canvas.drawBitmap(part, new Rect(0, 0, w, 1), new Rect(0, 0, w, 1), null);
+                        canvas.drawBitmap(part, new Rect(0, h - 1, w, h), new Rect(0, 1, w, 2), null);
+                        part = edges;
+                        smallW = Math.max(1, w / 16);
+                        smallH = 2;
+                    } else {  // thu nhỏ rồi phóng to lại cho ra hiệu ứng mờ
+                        float frameHeight = h / Math.max(.01f, area[3] - area[1]);
+                        float shrink = Math.max(1, BlurEffect.radius(area[4]) * frameHeight);
+                        smallW = Math.max(1, (int) (w / shrink));
+                        smallH = Math.max(1, (int) (h / shrink));
+                    }
+                    Bitmap small = Bitmap.createScaledBitmap(part, smallW, smallH, true);
+                    RegionBox target = targets.get(i);
+                    ui.post(() -> {
+                        if (request == blurRequest && target.handles) target.preview(small);
+                    });
+                }
             } catch (Exception e) {
                 ui.post(() -> toast("Không xem trước được độ mờ"));
             } finally {
@@ -1286,7 +1364,10 @@ public class MainActivity extends Activity {
     /** Cắt vùng phụ đề của khung hình tại thời điểm ms. */
     private static Bitmap crop(MediaMetadataRetriever source, long ms, float[] area) {
         Bitmap frame = source.getFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST);
-        if (frame == null) return null;
+        return frame == null ? null : crop(frame, area);
+    }
+
+    private static Bitmap crop(Bitmap frame, float[] area) {
         int x = (int) (area[0] * frame.getWidth()), y = (int) (area[1] * frame.getHeight());
         int w = Math.max(1, Math.min(frame.getWidth() - x, (int) ((area[2] - area[0]) * frame.getWidth())));
         int h = Math.max(1, Math.min(frame.getHeight() - y, (int) ((area[3] - area[1]) * frame.getHeight())));
@@ -1454,7 +1535,7 @@ public class MainActivity extends Activity {
             begin("Đang xuất video 0%");
             float[] style = {subtitle.cx, subtitle.cy, subtitle.size};
             exporting = Burner.start(this, source, rendering().getPath(), w, h, times, texts,
-                    style, blurOn ? blurArea() : null, volume(), voice().exists() ? Uri.fromFile(voice()) : null, level("voicevol", 100),
+                    style, blurAreas(), volume(), voice().exists() ? Uri.fromFile(voice()) : null, level("voicevol", 100),
                     bgm().exists() ? Uri.fromFile(bgm()) : null, level("bgmvol", 30),
                     title.text.isEmpty() ? null : TitleView.render(title.text, title.size * h, w, title.font, title.fade),
                     new float[] {title.cx, title.cy}, title.bounce ? title.speed / 100f : 0, error -> exportDone(error, target));
@@ -1522,6 +1603,7 @@ public class MainActivity extends Activity {
         timeline = null;
         box = null;
         blurBox = null;
+        blurs.clear();
         title = null;
         textPanel = null;
         editor = null;

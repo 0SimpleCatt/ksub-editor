@@ -35,7 +35,7 @@ import java.util.function.Consumer;
 /** Ghi phụ đề lên hình bằng bộ mã hoá của máy. Phải gọi từ luồng giao diện. */
 final class Burner {
     static Transformer start(Context context, Uri video, String output, int width, int height,
-            List<long[]> times, List<String> texts, float[] style, float[] blur, float volume, Uri voice, float voiceGain, Uri music, float musicGain,
+            List<long[]> times, List<String> texts, float[] style, List<float[]> blurs, float volume, Uri voice, float voiceGain, Uri music, float musicGain,
             Bitmap title, float[] at, float speed, Consumer<Exception> done) {
         int size = Math.max(10, Math.round(style[2] * height));
         int perLine = perLine(width, size);
@@ -65,7 +65,7 @@ final class Burner {
             }
         };
         ImmutableList.Builder<Effect> video_ = ImmutableList.builder();
-        if (blur != null) video_.add(new BlurEffect(blur));  // làm mờ trước để chữ Việt nằm đè lên
+        for (float[] blur : blurs) video_.add(new BlurEffect(blur));  // làm mờ trước để chữ Việt nằm đè lên
         ImmutableList.Builder<TextureOverlay> layers = ImmutableList.builder();
         layers.add(overlay);
         if (title != null) layers.add(new BitmapOverlay() {
