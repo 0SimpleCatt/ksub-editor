@@ -60,25 +60,29 @@ final class Downloader {
             if (files == null || files.length == 0) throw new IOException("Không tải được video từ link này");
             File file = files[0];
             for (File f : files) if (f.length() > file.length()) file = f;
-            return new Video(save(context, file), file.getName());
+            String type = file.getName().endsWith(".webm") ? "video/webm" : "video/mp4";
+            return new Video(save(context, file, type), file.getName());
         } finally {
             clear(dir);
         }
     }
 
-    private static Uri save(Context context, File file) throws IOException {
+    static Uri save(Context context, File file, String type) throws IOException {
+        boolean audio = type.startsWith("audio/");
+        String folder = audio ? Environment.DIRECTORY_MUSIC : Environment.DIRECTORY_MOVIES;
         if (Build.VERSION.SDK_INT < 29) {
-            File target = new File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), file.getName());
+            File target = new File(context.getExternalFilesDir(folder), file.getName());
             Files.copy(file.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
             return Uri.fromFile(target);
         }
         ContentResolver resolver = context.getContentResolver();
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, file.getName());
-        values.put(MediaStore.MediaColumns.MIME_TYPE, file.getName().endsWith(".webm") ? "video/webm" : "video/mp4");
-        values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Ksub");
-        Uri uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
-        if (uri == null) throw new IOException("Không lưu được video vào máy");
+        values.put(MediaStore.MediaColumns.MIME_TYPE, type);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, folder + "/Ksub");
+        Uri uri = resolver.insert(audio ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                : MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
+        if (uri == null) throw new IOException("Không lưu được file vào máy");
         try (OutputStream out = resolver.openOutputStream(uri)) {
             Files.copy(file.toPath(), out);
         } catch (IOException e) {

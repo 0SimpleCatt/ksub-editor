@@ -27,6 +27,7 @@ import androidx.media3.transformer.ExportException;
 import androidx.media3.transformer.ExportResult;
 import androidx.media3.transformer.Transformer;
 import com.google.common.collect.ImmutableList;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
@@ -34,7 +35,7 @@ import java.util.function.Consumer;
 /** Ghi phụ đề lên hình bằng bộ mã hoá của máy. Phải gọi từ luồng giao diện. */
 final class Burner {
     static Transformer start(Context context, Uri video, String output, int width, int height,
-            List<long[]> times, List<String> texts, float[] style, float[] blur, float volume, Uri voice,
+            List<long[]> times, List<String> texts, float[] style, float[] blur, float volume, Uri voice, float voiceGain, Uri music, float musicGain,
             Bitmap title, float[] at, float speed, Consumer<Exception> done) {
         int size = Math.max(10, Math.round(style[2] * height));
         int perLine = perLine(width, size);
@@ -83,14 +84,8 @@ final class Burner {
             }
         });
         video_.add(new OverlayEffect(layers.build()));
-        ImmutableList.Builder<AudioProcessor> audio = ImmutableList.builder();
-        if (volume < 1 && (volume > 0 || voice != null)) {
-            ChannelMixingAudioProcessor mixer = new ChannelMixingAudioProcessor();
-            for (int channels = 1; channels <= 8; channels++)
-                mixer.putChannelMixingMatrix(ChannelMixingMatrix.create(channels, channels).scaleBy(volume));
-            audio.add(mixer);
-        }
-        Effects effects = new Effects(audio.build(), video_.build());
+        boolean extra = voice != null || music != null;
+        Effects effects = new Effects(gain(volume > 0 || extra ? volume : 1), video_.build());
         Transformer transformer = new Transformer.Builder(context)
                 .addListener(new Transformer.Listener() {
                     @Override
@@ -105,17 +100,32 @@ final class Burner {
                 })
                 .build();
         EditedMediaItem film = new EditedMediaItem.Builder(MediaItem.fromUri(video)).setEffects(effects)
-                .setRemoveAudio(volume <= 0 && voice == null).build();
-        if (voice == null) {
+                .setRemoveAudio(volume <= 0 && !extra).build();
+        if (!extra) {
             transformer.start(film, output);
         } else {
-            // rãnh thứ hai là thuyết minh, trộn với tiếng gốc; video câm vẫn cần có rãnh tiếng
-            EditedMediaItemSequence first = new EditedMediaItemSequence(Collections.singletonList(film));
-            EditedMediaItemSequence second = new EditedMediaItemSequence(
-                    Collections.singletonList(new EditedMediaItem.Builder(MediaItem.fromUri(voice)).build()));
-            transformer.start(new Composition.Builder(first, second).experimentalSetForceAudioTrack(true).build(), output);
+            // thuyết minh và nhạc nền là các rãnh riêng trộn với tiếng gốc; video câm vẫn cần rãnh tiếng
+            List<EditedMediaItemSequence> tracks = new ArrayList<>();
+            tracks.add(new EditedMediaItemSequence(Collections.singletonList(film)));
+            if (voice != null) tracks.add(new EditedMediaItemSequence(Collections.singletonList(sound(voice, voiceGain))));
+            if (music != null)  // lặp lại cho đủ dài video
+                tracks.add(new EditedMediaItemSequence(Collections.singletonList(sound(music, musicGain)), true));
+            transformer.start(new Composition.Builder(tracks).experimentalSetForceAudioTrack(true).build(), output);
         }
         return transformer;
+    }
+
+    private static EditedMediaItem sound(Uri uri, float volume) {
+        return new EditedMediaItem.Builder(MediaItem.fromUri(uri)).setRemoveVideo(true)
+                .setEffects(new Effects(gain(volume), ImmutableList.of())).build();
+    }
+
+    private static ImmutableList<AudioProcessor> gain(float volume) {
+        if (volume >= 1) return ImmutableList.of();
+        ChannelMixingAudioProcessor mixer = new ChannelMixingAudioProcessor();
+        for (int channels = 1; channels <= 8; channels++)
+            mixer.putChannelMixingMatrix(ChannelMixingMatrix.create(channels, channels).scaleBy(volume));
+        return ImmutableList.of(mixer);
     }
 
     static int perLine(int width, float size) {
