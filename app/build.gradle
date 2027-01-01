@@ -22,6 +22,7 @@ android {
             }
         }
     }
+    packaging { jniLibs { excludes += ["lib/x86/**", "lib/x86_64/**", "lib/armeabi-v7a/**"] } }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
