@@ -223,7 +223,8 @@ public class MainActivity extends Activity {
         list.addView(title);
         if (index == 0) projectsTab(list);
         else if (index == 1) {
-            list.addView(label("Công cụ phụ đề", 18));
+            list.addView(label("Công cụ", 18));
+            list.addView(button("Tải video (Douyin, Bilibili, TikTok, YouTube)", this::askLink));
             list.addView(button("Mở file SRT để sửa", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_SRT)));
         } else settingsTab(list);
@@ -313,6 +314,7 @@ public class MainActivity extends Activity {
                         + "AndroidX Media3 — Apache 2.0, Google\n"
                         + "jni-rs — MIT / Apache 2.0\n"
                         + "sherpa-onnx — Apache 2.0, k2-fsa\n"
+                        + "youtubedl-android — GPL 3.0; yt-dlp — Unlicense; FFmpeg — GPL 3.0\n"
                         + "espeak-ng — GPL 3.0 (mã nguồn Ksub: github.com/0SimpleCatt/ksub-editor)\n"
                         + "Giọng Piper vi_VN vais1000 — CC BY 4.0, VAIS-1000\n\n"
                         + "Toàn văn: apache.org/licenses/LICENSE-2.0 và opensource.org/license/mit")
@@ -576,13 +578,7 @@ public class MainActivity extends Activity {
         LinearLayout tools = new LinearLayout(this);
         menuRow = new LinearLayout(this);
         tools.addView(menuRow);
-        stopButton = button("Dừng", () -> { if (!busy) return;
-            stop = true;
-            status.setText("Đang dừng…");
-            if (exporting != null) {
-                exporting.cancel();
-                exportDone(new IOException("Đã dừng"), null);
-            } });
+        stopButton = button("Dừng", this::cancelJob);
         style(stopButton, Color.TRANSPARENT, ACCENT);
         stopButton.setCompoundDrawablesWithIntrinsicBounds(0, R.drawable.ic_stop, 0, 0);
         stopButton.setCompoundDrawableTintList(ColorStateList.valueOf(ACCENT));
@@ -1221,13 +1217,24 @@ public class MainActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    private void cancelJob() {
+        if (!busy) return;
+        stop = true;
+        if (status != null) status.setText("Đang dừng…");
+        if (exporting != null) {
+            exporting.cancel();
+            exportDone(new IOException("Đã dừng"), null);
+        }
+    }
+
     private void begin(String message) {
         busy = true;
         stop = false;
-        stopButton.setVisibility(View.VISIBLE);
-        editor.setEnabled(false);
+        // tải video chạy ở màn hình chính, nơi không có khung soạn
+        if (stopButton != null) stopButton.setVisibility(View.VISIBLE);
+        if (editor != null) editor.setEnabled(false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        status.setText(message);
+        if (status != null) status.setText(message);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
         notified = -1;
@@ -1237,7 +1244,7 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(jobLog);
         jobDialog = new AlertDialog.Builder(this).setTitle(message).setView(scroll).setCancelable(false)
-                .setPositiveButton("Ẩn", null).setNegativeButton("Hủy", (d, w) -> stopButton.performClick()).show();
+                .setPositiveButton("Ẩn", null).setNegativeButton("Hủy", (d, w) -> cancelJob()).show();
     }
 
     private void note(String line) {
@@ -1248,15 +1255,44 @@ public class MainActivity extends Activity {
     }
 
     private void progress(String what, int percent) {
-        if (!busy || stop || status == null) return;
-        status.setText(what + " " + percent + "%");
+        if (!busy || stop) return;
+        if (status != null) status.setText(what + " " + percent + "%");
         if (jobDialog != null) jobDialog.setTitle(what + " " + percent + "%");
-        bar.setProgress(percent);
+        if (bar != null) bar.setProgress(percent);
         if (percent != notified) {
             notified = percent;
             JobService.progress(this, what + " " + percent + "%", percent);
         }
-        bar.setVisibility(View.VISIBLE);
+        if (bar != null) bar.setVisibility(View.VISIBLE);
+    }
+
+    private void askLink() {
+        EditText input = new EditText(this);
+        input.setHint("Dán link Douyin, Bilibili, TikTok, YouTube");
+        new AlertDialog.Builder(this).setTitle("Tải video").setView(input)
+                .setMessage("Chỉ tải video bạn có quyền dùng.")
+                .setPositiveButton("Tải", (d, w) -> {
+                    String url = Downloader.link(input.getText().toString());
+                    if (url == null) toast("Không thấy link"); else downloadVideo(url);
+                })
+                .setNegativeButton("Huỷ", null).show();
+    }
+
+    private void downloadVideo(String url) {
+        if (busy) return;
+        begin("Đang chuẩn bị tải…");
+        new Thread(() -> {
+            try {
+                Downloader.Video got = Downloader.download(this, url,
+                        done -> ui.post(() -> progress("Đang tải", done)), () -> stop);
+                ui.post(() -> {
+                    endJob("Đã lưu vào Movies/Ksub");
+                    openProject(newProject(got.name, got.uri));
+                });
+            } catch (Throwable e) {
+                ui.post(() -> endJob(stop ? "Đã dừng tải" : "Lỗi tải video: " + e.getMessage()));
+            }
+        }).start();
     }
 
     private void chooseExport() {
