@@ -48,7 +48,6 @@ import android.widget.Button;
 import android.widget.RadioGroup;
 import android.widget.RadioButton;
 import android.widget.NumberPicker;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -1003,17 +1002,20 @@ public class MainActivity extends Activity {
         speaker.setMinValue(1);
         speaker.setMaxValue(Voice.SPEAKERS);
         speaker.setValue(prefs.getInt("speaker", 1));
-        CheckBox child = new CheckBox(this);
-        child.setText("Giọng bé (nâng cao độ)");
-        child.setChecked(prefs.getBoolean("child", true));
+        // SeekBar bắt đầu từ 0 nên cộng mức thấp nhất: tốc độ 70–150%, độ cao 80–140%
+        SeekBar tempo = slider(80, Math.round(voiceTempo() * 100) - 70, v -> { });
+        SeekBar pitch = slider(60, Math.round(voicePitch() * 100) - 80, v -> { });
         group.setOnCheckedChangeListener((g, id) -> speaker.setVisibility(id - 1 == Voice.VIVOS ? View.VISIBLE : View.GONE));
         speaker.setVisibility(View.GONE);
         group.check(prefs.getInt("voice", 0) + 1);
         box.addView(group);
         box.addView(speaker, new LinearLayout.LayoutParams(-2, dp(120)));
-        box.addView(child);
+        box.addView(label("Tốc độ đọc", 13));
+        box.addView(percentBar(tempo, 70));
+        box.addView(label("Độ cao giọng (100% = gốc, 125% = giọng bé)", 13));
+        box.addView(percentBar(pitch, 80));
         Runnable keep = () -> prefs.edit().putInt("voice", group.getCheckedRadioButtonId() - 1)
-                .putInt("speaker", speaker.getValue()).putBoolean("child", child.isChecked()).apply();
+                .putInt("speaker", speaker.getValue()).putInt("tempo", tempo.getProgress() + 70).putInt("pitch", pitch.getProgress() + 80).apply();
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Giọng đọc").setView(scroll)
@@ -1024,26 +1026,46 @@ public class MainActivity extends Activity {
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> { keep.run(); tryVoice(); });
     }
 
+    /** Thanh kéo có số phần trăm thật phía trước; base là mức ứng với vị trí 0. */
+    private LinearLayout percentBar(SeekBar s, int base) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView number = label(s.getProgress() + base + "%", 16);
+        row.addView(number, new LinearLayout.LayoutParams(dp(52), -2));
+        row.addView(s, new LinearLayout.LayoutParams(0, -2, 1));
+        s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int v, boolean fromUser) { number.setText(v + base + "%"); }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) { }
+        });
+        return row;
+    }
+
     private int voiceSpeaker(int voice) {
         return voice == Voice.VIVOS ? getSharedPreferences("settings", MODE_PRIVATE).getInt("speaker", 1) - 1 : 0;
     }
 
     private float voicePitch() {
-        return getSharedPreferences("settings", MODE_PRIVATE).getBoolean("child", true) ? 1.25f : 1;
+        SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        return prefs.getInt("pitch", prefs.getBoolean("child", true) ? 125 : 100) / 100f;  // "child": lựa chọn bản cũ
+    }
+
+    private float voiceTempo() {
+        return getSharedPreferences("settings", MODE_PRIVATE).getInt("tempo", 100) / 100f;
     }
 
     private void tryVoice() {
         if (busy) return;
         int voice = getSharedPreferences("settings", MODE_PRIVATE).getInt("voice", 0);
         int speaker = voiceSpeaker(voice);
-        float pitch = voicePitch();
+        float pitch = voicePitch(), tempo = voiceTempo();
         File sample = new File(getCacheDir(), "sample.wav");
         video.pause();
         begin("Đang chuẩn bị giọng đọc…");
         new Thread(() -> {
             try {
                 File home = Voice.install(this, voice, done -> ui.post(() -> progress("Đang tải giọng", done)), () -> stop);
-                Voice.speak(home, speaker, pitch, Collections.singletonList(new long[] {0, 5000}),
+                Voice.speak(home, speaker, pitch, tempo, Collections.singletonList(new long[] {0, 5000}),
                         Collections.singletonList("Xin chào, đây là giọng thuyết minh thử của Ksub Editor."),
                         5000, sample, done -> { }, () -> stop);
                 ui.post(() -> {
@@ -1078,12 +1100,12 @@ public class MainActivity extends Activity {
         List<String> lines = new ArrayList<>(texts);
         int voice = getSharedPreferences("settings", MODE_PRIVATE).getInt("voice", 0);
         int speaker = voiceSpeaker(voice);
-        float pitch = voicePitch();
+        float pitch = voicePitch(), tempo = voiceTempo();
         begin("Đang chuẩn bị giọng đọc…");
         new Thread(() -> {
             try {
                 File home = Voice.install(this, voice, done -> ui.post(() -> progress("Đang tải giọng", done)), () -> stop);
-                Voice.speak(home, speaker, pitch, at, lines, length, target, done -> ui.post(() -> progress("Đang đọc", done)), () -> stop);
+                Voice.speak(home, speaker, pitch, tempo, at, lines, length, target, done -> ui.post(() -> progress("Đang đọc", done)), () -> stop);
                 ui.post(() -> {
                     endJob("Thuyết minh xong");
                     if (editor != null && dir.equals(project)) reopen();

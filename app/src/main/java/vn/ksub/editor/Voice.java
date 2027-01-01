@@ -23,7 +23,7 @@ import java.util.function.IntConsumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/** Thuyết minh bằng các giọng Piper tiếng Việt, chạy trên máy; "giọng bé" là nâng cao độ. */
+/** Thuyết minh bằng các giọng Piper tiếng Việt, chạy trên máy; độ cao và tốc độ do người dùng chỉnh. */
 final class Voice {
     private static final String PACKS = "https://github.com/0SimpleCatt/ksub-editor/releases/download/voice-v1/";
     static final String[] NAMES = {"VAIS1000 (1 giọng, rõ nhất)", "25hours (1 giọng)", "VIVOS (65 người đọc, chất lượng thấp)"};
@@ -77,7 +77,7 @@ final class Voice {
     }
 
     /** Đọc từng câu vào một file WAV dài bằng video; câu dài quá thì câu sau lùi lại, không đè tiếng. */
-    static void speak(File home, int speaker, float pitch, List<long[]> times, List<String> texts, long durationMs, File target,
+    static void speak(File home, int speaker, float pitch, float tempo, List<long[]> times, List<String> texts, long durationMs, File target,
             IntConsumer percent, BooleanSupplier stop) throws IOException {
         OfflineTtsVitsModelConfig vits = new OfflineTtsVitsModelConfig();
         vits.setModel(new File(home, "model.onnx").getPath());
@@ -101,9 +101,9 @@ final class Voice {
                 if (start >= total) break;
                 long next = i + 1 < times.size() ? times.get(i + 1)[0] : durationMs;
                 float room = Math.max(0.1f, (next * rate / 1000 - start) / (float) rate);
-                GeneratedAudio audio = tts.generate(texts.get(i), speaker, 1 / pitch);
+                GeneratedAudio audio = tts.generate(texts.get(i), speaker, tempo / pitch);
                 float natural = audio.getSamples().length / (float) rate / pitch;
-                if (natural > room) audio = tts.generate(texts.get(i), speaker, speed(natural, room, pitch));
+                if (natural > room) audio = tts.generate(texts.get(i), speaker, tempo * speed(natural, room, pitch));
                 float[] clip = raise(audio.getSamples(), pitch);
                 silence(out, start - written);
                 int length = (int) Math.min(clip.length, total - start);
