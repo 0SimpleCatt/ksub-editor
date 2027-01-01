@@ -45,6 +45,10 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.RadioGroup;
+import android.widget.RadioButton;
+import android.widget.NumberPicker;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -325,7 +329,8 @@ public class MainActivity extends Activity {
                         + "sherpa-onnx — Apache 2.0, k2-fsa\n"
                         + "youtubedl-android — GPL 3.0; yt-dlp — Unlicense; FFmpeg — GPL 3.0\n"
                         + "espeak-ng — GPL 3.0 (mã nguồn Ksub: github.com/0SimpleCatt/ksub-editor)\n"
-                        + "Giọng Piper vi_VN vais1000 — CC BY 4.0, VAIS-1000\n\n"
+                        + "Giọng Piper vi_VN: vais1000 — CC BY 4.0 (VAIS-1000); 25hours — InfoRe, chưa rõ giấy phép; "
+                        + "vivos — CC BY-NC-SA 4.0 (không dùng cho mục đích thương mại)\n\n"
                         + "Toàn văn: apache.org/licenses/LICENSE-2.0 và opensource.org/license/mit")
                 .setPositiveButton("Đóng", null).show()));
 
@@ -967,9 +972,9 @@ public class MainActivity extends Activity {
 
     private void askVoice() {
         if (video == null) { toast("Cần dự án có video"); return; }
-        if (!voice().exists()) { makeVoice(); return; }
+        if (!voice().exists()) { pickVoice(); return; }
         new AlertDialog.Builder(this).setMessage("Dự án đã có thuyết minh.")
-                .setPositiveButton("Tạo lại", (d, w) -> makeVoice())
+                .setPositiveButton("Tạo lại", (d, w) -> pickVoice())
                 .setNeutralButton("Xoá", (d, w) -> { voice().delete(); reopen(); })
                 .setNegativeButton("Huỷ", null).show();
     }
@@ -979,6 +984,79 @@ public class MainActivity extends Activity {
         persist();
         closeEditor();
         openProject(dir);
+    }
+
+    /** Chọn giọng (nhớ cho mọi dự án), nghe thử rồi mới tạo thuyết minh. */
+    private void pickVoice() {
+        if (busy) return;
+        SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        LinearLayout box = column();
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        RadioGroup group = new RadioGroup(this);
+        for (int i = 0; i < Voice.NAMES.length; i++) {
+            RadioButton choice = new RadioButton(this);
+            choice.setId(i + 1);
+            choice.setText(Voice.NAMES[i]);
+            group.addView(choice);
+        }
+        NumberPicker speaker = new NumberPicker(this);
+        speaker.setMinValue(1);
+        speaker.setMaxValue(Voice.SPEAKERS);
+        speaker.setValue(prefs.getInt("speaker", 1));
+        CheckBox child = new CheckBox(this);
+        child.setText("Giọng bé (nâng cao độ)");
+        child.setChecked(prefs.getBoolean("child", true));
+        group.setOnCheckedChangeListener((g, id) -> speaker.setVisibility(id - 1 == Voice.VIVOS ? View.VISIBLE : View.GONE));
+        speaker.setVisibility(View.GONE);
+        group.check(prefs.getInt("voice", 0) + 1);
+        box.addView(group);
+        box.addView(speaker, new LinearLayout.LayoutParams(-2, dp(120)));
+        box.addView(child);
+        Runnable keep = () -> prefs.edit().putInt("voice", group.getCheckedRadioButtonId() - 1)
+                .putInt("speaker", speaker.getValue()).putBoolean("child", child.isChecked()).apply();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Giọng đọc").setView(scroll)
+                .setPositiveButton("Tạo thuyết minh", (d, w) -> { keep.run(); makeVoice(); })
+                .setNeutralButton("Nghe thử", null)
+                .setNegativeButton("Huỷ", null).show();
+        // gắn sau khi show để bấm Nghe thử không đóng hộp thoại
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> { keep.run(); tryVoice(); });
+    }
+
+    private int voiceSpeaker(int voice) {
+        return voice == Voice.VIVOS ? getSharedPreferences("settings", MODE_PRIVATE).getInt("speaker", 1) - 1 : 0;
+    }
+
+    private float voicePitch() {
+        return getSharedPreferences("settings", MODE_PRIVATE).getBoolean("child", true) ? 1.25f : 1;
+    }
+
+    private void tryVoice() {
+        if (busy) return;
+        int voice = getSharedPreferences("settings", MODE_PRIVATE).getInt("voice", 0);
+        int speaker = voiceSpeaker(voice);
+        float pitch = voicePitch();
+        File sample = new File(getCacheDir(), "sample.wav");
+        video.pause();
+        begin("Đang chuẩn bị giọng đọc…");
+        new Thread(() -> {
+            try {
+                File home = Voice.install(this, voice, done -> ui.post(() -> progress("Đang tải giọng", done)), () -> stop);
+                Voice.speak(home, speaker, pitch, Collections.singletonList(new long[] {0, 5000}),
+                        Collections.singletonList("Xin chào, đây là giọng thuyết minh thử của Ksub Editor."),
+                        5000, sample, done -> { }, () -> stop);
+                ui.post(() -> {
+                    endJob("Đang phát giọng thử");
+                    MediaPlayer player = MediaPlayer.create(this, Uri.fromFile(sample));
+                    if (player == null) return;
+                    player.setOnCompletionListener(MediaPlayer::release);
+                    player.start();
+                });
+            } catch (Throwable e) {
+                ui.post(() -> endJob("Lỗi: " + e.getMessage()));
+            }
+        }).start();
     }
 
     private void makeVoice() {
@@ -998,11 +1076,14 @@ public class MainActivity extends Activity {
         File dir = project, target = voice();
         List<long[]> at = new ArrayList<>(times);
         List<String> lines = new ArrayList<>(texts);
+        int voice = getSharedPreferences("settings", MODE_PRIVATE).getInt("voice", 0);
+        int speaker = voiceSpeaker(voice);
+        float pitch = voicePitch();
         begin("Đang chuẩn bị giọng đọc…");
         new Thread(() -> {
             try {
-                File home = Voice.install(this, done -> ui.post(() -> progress("Đang tải giọng", done)), () -> stop);
-                Voice.speak(home, at, lines, length, target, done -> ui.post(() -> progress("Đang đọc", done)), () -> stop);
+                File home = Voice.install(this, voice, done -> ui.post(() -> progress("Đang tải giọng", done)), () -> stop);
+                Voice.speak(home, speaker, pitch, at, lines, length, target, done -> ui.post(() -> progress("Đang đọc", done)), () -> stop);
                 ui.post(() -> {
                     endJob("Thuyết minh xong");
                     if (editor != null && dir.equals(project)) reopen();

@@ -36,22 +36,26 @@ jobs:
           curl -fsSL -o app/libs/sherpa-onnx.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-static-link-onnxruntime-1.13.8.aar
           echo "b22c3fc1b6a45666d28892bb2f7694beeb77a8362d7ebd77c1a5431ec9435471  app/libs/sherpa-onnx.aar" | sha256sum -c
       - run: gradle assembleDebug --stacktrace
-      - name: Đăng gói giọng đọc (một lần)
+      - name: Đăng gói giọng đọc (mỗi giọng một lần)
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view voice-v1 >/dev/null 2>&1 && exit 0
-          name=vits-piper-vi_VN-vais1000-medium
-          curl -fsSL -o voice.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$name.tar.bz2
-          echo "fa1367710767d36ed5cf13b4a449e20c35ffd12791c2e47c2e64142bfa55551a  voice.tar.bz2" | sha256sum -c
-          tar xjf voice.tar.bz2
-          cd $name
-          mv vi_VN-vais1000-medium.onnx model.onnx
-          zip -qr ../piper.zip model.onnx tokens.txt espeak-ng-data MODEL_CARD
-          cd ..
           # prerelease để app không tưởng đây là bản cập nhật
-          gh release create voice-v1 piper.zip --prerelease --title "Giọng đọc Piper" --notes "vais1000 (CC BY 4.0) và espeak-ng-data (GPL 3.0)" --target "$GITHUB_SHA"
+          gh release view voice-v1 >/dev/null 2>&1 || gh release create voice-v1 --prerelease --title "Giọng đọc Piper" --notes "vais1000 (CC BY 4.0), 25hours (chưa rõ), vivos (CC BY-NC-SA 4.0), espeak-ng-data (GPL 3.0)" --target "$GITHUB_SHA"
+          have=$(gh release view voice-v1 --json assets -q '.assets[].name')
+          pack() {  # tên gói, tên giọng, sha256
+            grep -qx "$1" <<< "$have" && return 0
+            name=vits-piper-vi_VN-$2
+            curl -fsSL -o voice.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$name.tar.bz2
+            echo "$3  voice.tar.bz2" | sha256sum -c
+            tar xjf voice.tar.bz2
+            (cd $name && mv vi_VN-$2.onnx model.onnx && zip -qr ../$1 model.onnx tokens.txt espeak-ng-data MODEL_CARD)
+            gh release upload voice-v1 $1
+          }
+          pack piper.zip vais1000-medium fa1367710767d36ed5cf13b4a449e20c35ffd12791c2e47c2e64142bfa55551a
+          pack piper-25hours.zip 25hours_single-low 8aa8bbe88a1cb26ef4f33de56fced1720e72ec00491d23a3551de25a53c75149
+          pack piper-vivos.zip vivos-x_low bee4ce76bdf4cc82c17b451c40d6244c5e87d2e847703ab4986c3243c43f8a5d
       - uses: actions/upload-artifact@v4
         with:
           name: ksub-editor-apk
