@@ -69,9 +69,10 @@ public class MainActivity extends Activity {
     private static native String framesToSrt(String tsv, int stepMs);
 
 
-    private static final int PICK_VIDEO = 1, OPEN_SRT = 2, SAVE_SRT = 3, SAVE_VIDEO = 4, SAVE_COVER = 5;
+    private static final int PICK_VIDEO = 1, OPEN_SRT = 2, SAVE_SRT = 3, SAVE_VIDEO = 4, SAVE_COVER = 5, PICK_SRT = 6;
     private static final int ACCENT = 0xFF4FC3F7;
-    private static final int BACK = 0xFF0F1014, CARD = 0xFF1E2028, TEXT = 0xFFF2F3F5, DIM = 0xFF9AA0AD;
+    private static final int ON_ACCENT = 0xFF0F1014;  // chữ trên nền xanh, đọc được ở cả hai chế độ
+    private static int BACK, CARD, TEXT, DIM;  // đặt theo chế độ sáng/tối trong onCreate
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private FrameLayout page;
@@ -139,6 +140,12 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle state) {
+        boolean light = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("light", false);
+        setTheme(light ? R.style.KsubLight : R.style.Ksub);
+        BACK = light ? 0xFFF1F3F7 : 0xFF0F1014;
+        CARD = light ? 0xFFFFFFFF : 0xFF1E2028;
+        TEXT = light ? 0xFF1A1C22 : 0xFFF2F3F5;
+        DIM = light ? 0xFF5F6673 : 0xFF9AA0AD;
         super.onCreate(state);
         Thread.UncaughtExceptionHandler system = Thread.getDefaultUncaughtExceptionHandler();
         if (!(system instanceof Crash)) Thread.setDefaultUncaughtExceptionHandler(new Crash(getApplicationContext(), system));
@@ -215,7 +222,8 @@ public class MainActivity extends Activity {
         if (index == 0) projectsTab(list);
         else if (index == 1) {
             list.addView(label("Công cụ phụ đề", 18));
-            list.addView(button("Tạo dự án chỉ có SRT", () -> openProject(newProject("Phụ đề", null))));
+            list.addView(button("Mở file SRT để sửa", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_SRT)));
         } else settingsTab(list);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(list);
@@ -225,7 +233,7 @@ public class MainActivity extends Activity {
 
     private void projectsTab(LinearLayout list) {
         Button create = button("＋\nDự án mới\nQuét phụ đề · Dịch · Xuất video", this::pickVideo);
-        style(create, ACCENT, BACK);
+        style(create, ACCENT, ON_ACCENT);
         create.setTextSize(17);
         create.setMinHeight(dp(150));
         list.addView(create, spaced(-1, 0));
@@ -290,6 +298,20 @@ public class MainActivity extends Activity {
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName())
                     .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, "done"));
         }));
+
+        boolean light = prefs.getBoolean("light", false);
+        list.addView(button(light ? "Chuyển sang giao diện tối" : "Chuyển sang giao diện sáng", () -> {
+            prefs.edit().putBoolean("light", !light).apply();
+            recreate();
+        }));
+        list.addView(button("Giấy phép", () -> new AlertDialog.Builder(this).setTitle("Thư viện Ksub dùng")
+                .setMessage("PaddleOCR PP-OCRv6 (model đọc chữ) — Apache 2.0, PaddlePaddle\n"
+                        + "RapidOCR (bản ONNX của model) — Apache 2.0, RapidAI\n"
+                        + "ONNX Runtime — MIT, Microsoft\n"
+                        + "AndroidX Media3 — Apache 2.0, Google\n"
+                        + "jni-rs — MIT / Apache 2.0\n\n"
+                        + "Toàn văn: apache.org/licenses/LICENSE-2.0 và opensource.org/license/mit")
+                .setPositiveButton("Đóng", null).show()));
 
         list.addView(label("Phiên bản " + BuildConfig.VERSION_NAME, 16));
         list.addView(button("Kiểm tra cập nhật", () -> Updater.check(this, true)));
@@ -363,7 +385,7 @@ public class MainActivity extends Activity {
         top.addView(button("+ Dự án mới", () -> { if (!busy) pickVideo(); }));
         top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         Button out = button("Xuất", () -> { if (!busy) chooseExport(); });
-        style(out, ACCENT, BACK);
+        style(out, ACCENT, ON_ACCENT);
         out.setTypeface(null, Typeface.BOLD);
         top.addView(out, spaced(-2, 0));
         screen.addView(top);
@@ -436,6 +458,7 @@ public class MainActivity extends Activity {
                 @Override public void change(int index, long start, long end) { changeCue(index, start, end); }
                 @Override public void cover() { saveCover(); }
             });
+            timeline.setBackgroundColor(0xFF0F1014);  // màu các lớp vẽ cho nền tối, giữ tối cả khi giao diện sáng
             screen.addView(timeline, new LinearLayout.LayoutParams(-1, dp(214)));
             editor.setVisibility(View.GONE);
         }
@@ -446,7 +469,7 @@ public class MainActivity extends Activity {
         ocrPanel.setPadding(dp(12), dp(8), dp(12), dp(8));
         ocrPanel.addView(label("Kéo khung trên video cho vừa đúng MỘT dòng phụ đề.", 14));
         Button start = button("✂ Bắt đầu", this::startOcr);
-        style(start, ACCENT, BACK);
+        style(start, ACCENT, ON_ACCENT);
         ocrPanel.addView(start, spaced(-1, 0));
         ocrPanel.addView(button("Đóng", () -> showOcr(false)), spaced(-1, 0));
         ocrPanel.setVisibility(View.GONE);
@@ -548,6 +571,7 @@ public class MainActivity extends Activity {
             } });
         style(stopButton, Color.TRANSPARENT, ACCENT);
         stopButton.setCompoundDrawablesWithIntrinsicBounds(0, R.drawable.ic_stop, 0, 0);
+        stopButton.setCompoundDrawableTintList(ColorStateList.valueOf(ACCENT));
         stopButton.setVisibility(View.GONE);
         tools.addView(stopButton);
         HorizontalScrollView scroll = new HorizontalScrollView(this);
@@ -656,6 +680,7 @@ public class MainActivity extends Activity {
         b.setGravity(Gravity.CENTER_HORIZONTAL);
         b.setPadding(dp(2), dp(8), dp(2), 0);
         b.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
+        b.setCompoundDrawableTintList(ColorStateList.valueOf(TEXT));
         b.setCompoundDrawablePadding(dp(4));
         if (action == null) b.setAlpha(.4f);
         menuRow.addView(b, new LinearLayout.LayoutParams(-2, dp(70)));
@@ -665,6 +690,7 @@ public class MainActivity extends Activity {
         Button b = button("", () -> { if (!busy) action.run(); });
         style(b, Color.TRANSPARENT, TEXT);
         b.setCompoundDrawablesWithIntrinsicBounds(icon, 0, 0, 0);
+        b.setCompoundDrawableTintList(ColorStateList.valueOf(TEXT));
         b.setPadding(dp(11), 0, dp(11), 0);
         return b;
     }
@@ -1432,6 +1458,12 @@ public class MainActivity extends Activity {
             } else if (request == OPEN_SRT && editor != null) {
                 try (InputStream in = getContentResolver().openInputStream(uri)) {
                     setSrt(new String(readAll(in, 1_000_000), StandardCharsets.UTF_8));
+                }
+            } else if (request == PICK_SRT) {
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    String text = new String(readAll(in, 1_000_000), StandardCharsets.UTF_8);
+                    openProject(newProject(displayName(uri), null));
+                    setSrt(text);
                 }
             } else if (request == SAVE_COVER) {
                 writeCover(uri);

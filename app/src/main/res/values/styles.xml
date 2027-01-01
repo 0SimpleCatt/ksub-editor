@@ -5,4 +5,11 @@
         <item name="android:statusBarColor">#0F1014</item>
         <item name="android:navigationBarColor">#0F1014</item>
     </style>
+    <style name="KsubLight" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#4FC3F7</item>
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:statusBarColor">#F1F3F7</item>
+        <item name="android:navigationBarColor">#F1F3F7</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
 </resources>
