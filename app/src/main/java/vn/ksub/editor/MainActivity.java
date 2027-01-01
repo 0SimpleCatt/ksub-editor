@@ -95,6 +95,7 @@ public class MainActivity extends Activity {
     private int notified;
     private int blurRequest;
     private MediaPlayer player;
+    private MediaPlayer narrator;  // phát thuyết minh khớp theo video
     private boolean seeking;
     private int wanted = -1;
     private volatile boolean stop;
@@ -134,6 +135,7 @@ public class MainActivity extends Activity {
             timeline.setVisibility(panel ? View.GONE : View.VISIBLE);
             timeline.show(times, texts, video.getDuration(), track, selected);
             play.setText(video.isPlaying() ? "❚❚" : "▶");
+            followVoice((int) t);
             ui.postDelayed(this, 50);
         }
     };
@@ -309,7 +311,10 @@ public class MainActivity extends Activity {
                         + "RapidOCR (bản ONNX của model) — Apache 2.0, RapidAI\n"
                         + "ONNX Runtime — MIT, Microsoft\n"
                         + "AndroidX Media3 — Apache 2.0, Google\n"
-                        + "jni-rs — MIT / Apache 2.0\n\n"
+                        + "jni-rs — MIT / Apache 2.0\n"
+                        + "sherpa-onnx — Apache 2.0, k2-fsa\n"
+                        + "espeak-ng — GPL 3.0 (mã nguồn Ksub: github.com/0SimpleCatt/ksub-editor)\n"
+                        + "Giọng Piper vi_VN vais1000 — CC BY 4.0, VAIS-1000\n\n"
                         + "Toàn văn: apache.org/licenses/LICENSE-2.0 và opensource.org/license/mit")
                 .setPositiveButton("Đóng", null).show()));
 
@@ -412,6 +417,15 @@ public class MainActivity extends Activity {
                 video.seekTo(1);
             });
             video.setVideoURI(Uri.parse(uri));
+            if (voice().exists()) {
+                try {
+                    narrator = new MediaPlayer();
+                    narrator.setDataSource(voice().getPath());
+                    narrator.prepare();
+                } catch (java.io.IOException e) {
+                    narrator = null;
+                }
+            }
             stage.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
             String savedBlur = read(new File(dir, "blur"));
             blurOn = !savedBlur.isEmpty();
@@ -622,7 +636,7 @@ public class MainActivity extends Activity {
                         .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN_SRT), 1);
                 break;
             case "sound":
-                item("Chuyển Văn Bản Thành Giọng Nói", R.drawable.ic_voice, null, 3);
+                item("Chuyển Văn Bản Thành Giọng Nói", R.drawable.ic_voice, this::askVoice, 1);
                 item("Thêm Audio Nền", R.drawable.ic_music, null, 3);
                 break;
             case "text":
@@ -632,7 +646,7 @@ public class MainActivity extends Activity {
                 item("Trích Xuất Văn Bản", R.drawable.ic_extract, this::export, 1);
                 item("Xóa", R.drawable.ic_delete, this::deleteCue, 1);
                 item("Dịch", R.drawable.ic_translate, () -> translate(selected), 1);
-                item("Chuyển Văn Bản Thành Giọng Nói", R.drawable.ic_voice, null, 3);
+                item("Chuyển Văn Bản Thành Giọng Nói", R.drawable.ic_voice, this::askVoice, 1);
                 item("Thay Thế", R.drawable.ic_replace, this::replaceAll, 1);
                 break;
             case "title":
@@ -846,6 +860,70 @@ public class MainActivity extends Activity {
     }
 
     // ---------- Âm lượng, ảnh bìa ----------
+
+    private File voice() {
+        return new File(project, "voice.wav");
+    }
+
+    private void followVoice(int at) {
+        if (narrator == null) return;
+        try {
+            if (!video.isPlaying() || at >= narrator.getDuration()) {
+                if (narrator.isPlaying()) narrator.pause();
+            } else if (!narrator.isPlaying() || Math.abs(narrator.getCurrentPosition() - at) > 300) {
+                narrator.seekTo(at, MediaPlayer.SEEK_CLOSEST);
+                narrator.start();
+            }
+        } catch (IllegalStateException e) {
+            narrator = null;
+        }
+    }
+
+    private void askVoice() {
+        if (video == null) { toast("Cần dự án có video"); return; }
+        if (!voice().exists()) { makeVoice(); return; }
+        new AlertDialog.Builder(this).setMessage("Dự án đã có thuyết minh.")
+                .setPositiveButton("Tạo lại", (d, w) -> makeVoice())
+                .setNeutralButton("Xoá", (d, w) -> { voice().delete(); reopen(); })
+                .setNegativeButton("Huỷ", null).show();
+    }
+
+    private void reopen() {
+        File dir = project;
+        persist();
+        closeEditor();
+        openProject(dir);
+    }
+
+    private void makeVoice() {
+        if (busy || checked() == null) return;
+        refreshCues();
+        if (texts.isEmpty()) { toast("Chưa có phụ đề để đọc"); return; }
+        for (String text : texts)
+            if (text.codePoints().anyMatch(c -> c >= 0x4E00 && c <= 0x9FFF)) { toast("Còn câu tiếng Trung, bấm Dịch trước"); return; }
+        int length = video.getDuration();
+        if (length <= 0) { toast("Đợi video tải xong đã"); return; }
+        persist();
+        video.pause();
+        if (narrator != null) narrator.release();
+        narrator = null;
+        File dir = project, target = voice();
+        List<long[]> at = new ArrayList<>(times);
+        List<String> lines = new ArrayList<>(texts);
+        begin("Đang chuẩn bị giọng đọc…");
+        new Thread(() -> {
+            try {
+                File home = Voice.install(this, done -> ui.post(() -> progress("Đang tải giọng", done)), () -> stop);
+                Voice.speak(home, at, lines, length, target, done -> ui.post(() -> progress("Đang đọc", done)), () -> stop);
+                ui.post(() -> {
+                    endJob("Thuyết minh xong");
+                    if (editor != null && dir.equals(project)) reopen();
+                });
+            } catch (Throwable e) {
+                ui.post(() -> endJob("Lỗi: " + e.getMessage()));
+            }
+        }).start();
+    }
 
     private float volume() {
         String saved = project == null ? "" : read(new File(project, "volume"));
@@ -1212,7 +1290,7 @@ public class MainActivity extends Activity {
             begin("Đang xuất video 0%");
             float[] style = {subtitle.cx, subtitle.cy, subtitle.size};
             exporting = Burner.start(this, source, rendering().getPath(), w, h, times, texts,
-                    style, blurOn ? blurArea() : null, volume(),
+                    style, blurOn ? blurArea() : null, volume(), voice().exists() ? Uri.fromFile(voice()) : null,
                     title.text.isEmpty() ? null : TitleView.render(title.text, title.size * h, w, title.font, title.fade),
                     new float[] {title.cx, title.cy}, title.bounce ? title.speed / 100f : 0, error -> exportDone(error, target));
             exportTarget = target;
@@ -1268,6 +1346,8 @@ public class MainActivity extends Activity {
     private void closeEditor() {
         ui.removeCallbacks(tick);
         if (video != null) video.stopPlayback();
+        if (narrator != null) narrator.release();
+        narrator = null;
         video = null;
         player = null;
         wanted = -1;

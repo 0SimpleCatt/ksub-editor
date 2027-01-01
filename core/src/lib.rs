@@ -267,9 +267,30 @@ mod tests {
 
 #[cfg(target_os = "android")]
 mod android {
-    use jni::objects::{JClass, JString};
-    use jni::sys::jstring;
+    use jni::objects::{JClass, JFloatArray, JString};
+    use jni::sys::{jfloat, jfloatArray, jstring};
     use jni::JNIEnv;
+
+    #[no_mangle]
+    pub extern "system" fn Java_vn_ksub_editor_Voice_speed(_: JNIEnv, _: JClass, natural: jfloat, room: jfloat, pitch: jfloat) -> jfloat {
+        super::piper_speed(natural, room, pitch)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_vn_ksub_editor_Voice_raise(mut env: JNIEnv, _: JClass, samples: JFloatArray, ratio: jfloat) -> jfloatArray {
+        let mut input = vec![0f32; env.get_array_length(&samples).unwrap_or(0) as usize];
+        if env.get_float_array_region(&samples, 0, &mut input).is_err() {
+            input.clear();
+        }
+        let out = super::raise_pitch(&input, ratio);
+        match env.new_float_array(out.len() as i32) {
+            Ok(array) => {
+                let _ = env.set_float_array_region(&array, 0, &out);
+                array.into_raw()
+            }
+            Err(_) => std::ptr::null_mut(),
+        }
+    }
 
     /// Trả về "OK\n<srt đã chuẩn hoá>" hoặc "ERR\n<lý do>".
     #[no_mangle]

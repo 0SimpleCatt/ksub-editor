@@ -21,18 +21,20 @@ import androidx.media3.effect.TextOverlay;
 import androidx.media3.effect.TextureOverlay;
 import androidx.media3.transformer.Composition;
 import androidx.media3.transformer.EditedMediaItem;
+import androidx.media3.transformer.EditedMediaItemSequence;
 import androidx.media3.transformer.Effects;
 import androidx.media3.transformer.ExportException;
 import androidx.media3.transformer.ExportResult;
 import androidx.media3.transformer.Transformer;
 import com.google.common.collect.ImmutableList;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
 
 /** Ghi phụ đề lên hình bằng bộ mã hoá của máy. Phải gọi từ luồng giao diện. */
 final class Burner {
     static Transformer start(Context context, Uri video, String output, int width, int height,
-            List<long[]> times, List<String> texts, float[] style, float[] blur, float volume,
+            List<long[]> times, List<String> texts, float[] style, float[] blur, float volume, Uri voice,
             Bitmap title, float[] at, float speed, Consumer<Exception> done) {
         int size = Math.max(10, Math.round(style[2] * height));
         int perLine = perLine(width, size);
@@ -82,7 +84,7 @@ final class Burner {
         });
         video_.add(new OverlayEffect(layers.build()));
         ImmutableList.Builder<AudioProcessor> audio = ImmutableList.builder();
-        if (volume > 0 && volume < 1) {
+        if (volume < 1 && (volume > 0 || voice != null)) {
             ChannelMixingAudioProcessor mixer = new ChannelMixingAudioProcessor();
             for (int channels = 1; channels <= 8; channels++)
                 mixer.putChannelMixingMatrix(ChannelMixingMatrix.create(channels, channels).scaleBy(volume));
@@ -102,8 +104,17 @@ final class Burner {
                     }
                 })
                 .build();
-        transformer.start(new EditedMediaItem.Builder(MediaItem.fromUri(video)).setEffects(effects)
-                .setRemoveAudio(volume <= 0).build(), output);
+        EditedMediaItem film = new EditedMediaItem.Builder(MediaItem.fromUri(video)).setEffects(effects)
+                .setRemoveAudio(volume <= 0 && voice == null).build();
+        if (voice == null) {
+            transformer.start(film, output);
+        } else {
+            // rãnh thứ hai là thuyết minh, trộn với tiếng gốc; video câm vẫn cần có rãnh tiếng
+            EditedMediaItemSequence first = new EditedMediaItemSequence(Collections.singletonList(film));
+            EditedMediaItemSequence second = new EditedMediaItemSequence(
+                    Collections.singletonList(new EditedMediaItem.Builder(MediaItem.fromUri(voice)).build()));
+            transformer.start(new Composition.Builder(first, second).experimentalSetForceAudioTrack(true).build(), output);
+        }
         return transformer;
     }
 
