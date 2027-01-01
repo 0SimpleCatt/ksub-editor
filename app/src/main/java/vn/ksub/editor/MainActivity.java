@@ -1543,10 +1543,11 @@ public class MainActivity extends Activity {
         jobCancel.setBackground(ring);
         jobCancel.setTextColor(0xFFE5603C);
         card.addView(jobCancel, new LinearLayout.LayoutParams(-1, dp(48)));
-        jobHide = button("Ẩn", () -> { if (jobDialog != null) jobDialog.dismiss(); });
+        Dialog shown = new Dialog(this);  // giữ riêng: endJob bỏ jobDialog nhưng nút Đóng vẫn phải tắt được bảng
+        jobHide = button("Ẩn", shown::dismiss);
         style(jobHide, Color.TRANSPARENT, DIM);
         card.addView(jobHide, new LinearLayout.LayoutParams(-1, -2));
-        jobDialog = new Dialog(this);
+        jobDialog = shown;
         jobDialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         jobDialog.setCancelable(false);
         jobDialog.setContentView(card);
